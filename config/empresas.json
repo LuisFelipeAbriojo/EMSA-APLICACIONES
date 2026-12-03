@@ -47,10 +47,9 @@
         "SBK$":  { "banco": "SBK",  "moneda": "USD", "cuenta": "SBKUSDECSA" },
         "SBKS":  { "banco": "SBK",  "moneda": "PEN", "cuenta": "SBKSOLECSA" },
         "IBK$":  { "banco": "IBK",  "moneda": "USD", "cuenta": "IBKUSDECSA" },
-        "IBKS":  { "banco": "IBK",  "moneda": "PEN", "cuenta": "IBKSOLECSA" },
-        "BIF$":  { "banco": "BIF",  "moneda": "USD", "cuenta": null },
-        "SANT$": { "banco": "SANT", "moneda": "USD", "cuenta": null }
-      }
+        "IBKS":  { "banco": "IBK",  "moneda": "PEN", "cuenta": "IBKSOLECSA" }
+      },
+      "hojas_cerradas": ["BIF$", "SANT$"]
     }
   }
 }
