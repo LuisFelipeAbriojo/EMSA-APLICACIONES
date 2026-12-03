@@ -122,14 +122,53 @@ function claveAsiento(empresa, asiento) {
   const filas = asiento.origen.map((o) => `${o.hoja}:${o.fila}`).join("|");
   return `${empresa}:${asiento.descripcion}:${filas}`;
 }
-const leerLote = (clave) => localStorage.getItem(`lote:${clave}`) || "";
-const estaAplicado = (clave) =>
-  localStorage.getItem(`aplicado:${clave}`) === "1" || leerLote(clave) !== "";
+// El código de lote se guarda por fila del Excel, identificada por su firma
+// (pestaña, fecha, concepto, lado y monto) y no por el número de fila, para
+// que la conciliación funcione aunque se inserten filas en el Excel.
+const PREFIJO_LOTE = "lotefila:";
+const firma = (o) => `${o.hoja}|${o.fecha}|${o.concepto}|${o.lado}|${Number(o.monto).toFixed(2)}`;
+const claveFila = (empresa, o) => `${PREFIJO_LOTE}${empresa}:${firma(o)}`;
+const filasConLote = (asiento) => asiento.origen.filter((o) => !o.referencia);
 
-function guardarLote(clave, lote) {
-  if (lote) localStorage.setItem(`lote:${clave}`, lote);
-  else localStorage.removeItem(`lote:${clave}`);
+function leerLoteAsiento(empresa, asiento) {
+  for (const o of filasConLote(asiento)) {
+    const guardado = localStorage.getItem(claveFila(empresa, o));
+    if (guardado) return JSON.parse(guardado).lote;
+  }
+  return "";
 }
+
+function guardarLoteAsiento(empresa, asiento, lote) {
+  for (const o of filasConLote(asiento)) {
+    const clave = claveFila(empresa, o);
+    if (lote) {
+      localStorage.setItem(clave, JSON.stringify({
+        lote, hoja: o.hoja, fila: o.fila, fecha: o.fecha, concepto: o.concepto,
+        lado: o.lado, monto: o.monto, descripcion: asiento.descripcion,
+      }));
+    } else {
+      localStorage.removeItem(clave);
+    }
+  }
+}
+
+// Todos los códigos guardados de una empresa en el período (MM/AAAA).
+function lotesGuardados(empresa, periodo) {
+  const prefijo = `${PREFIJO_LOTE}${empresa}:`;
+  const lista = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const clave = localStorage.key(i);
+    if (!clave.startsWith(prefijo)) continue;
+    const dato = JSON.parse(localStorage.getItem(clave));
+    if (dato.fecha.slice(3) === periodo) lista.push({ clave, ...dato });
+  }
+  return lista;
+}
+
+const estaAplicado = (empresa, asiento) =>
+  localStorage.getItem(`aplicado:${claveAsiento(empresa, asiento)}`) === "1"
+  || leerLoteAsiento(empresa, asiento) !== "";
+
 function guardarAplicado(clave, si) {
   if (si) localStorage.setItem(`aplicado:${clave}`, "1");
   else localStorage.removeItem(`aplicado:${clave}`);
@@ -188,9 +227,11 @@ function tablaLineas(asiento) {
 }
 
 function tarjeta(resultado, asiento, numero) {
-  const clave = claveAsiento(resultado.empresa, asiento);
+  const empresa = resultado.empresa;
+  const clave = claveAsiento(empresa, asiento);
+  const aplicado = () => estaAplicado(empresa, asiento);
   const art = el("article", "asiento");
-  art.classList.toggle("hecho", estaAplicado(clave));
+  art.classList.toggle("hecho", aplicado());
 
   const cab = el("div", "cabecera");
   cab.appendChild(el("span", "numero", `${numero}`));
@@ -205,24 +246,24 @@ function tarjeta(resultado, asiento, numero) {
   lote.type = "text";
   lote.placeholder = `Lote AX (${resultado.prefijo_lote || ""}…)`;
   lote.title = "Pega aquí el número de lote que te devuelve AX";
-  lote.value = leerLote(clave);
+  lote.value = leerLoteAsiento(empresa, asiento);
   const etiqueta = el("label", "check");
   const check = el("input");
   check.type = "checkbox";
-  check.checked = estaAplicado(clave);
+  check.checked = aplicado();
   etiqueta.append(check, " Aplicado");
 
   const refrescar = () => {
-    art.classList.toggle("hecho", estaAplicado(clave));
-    check.checked = estaAplicado(clave);
+    art.classList.toggle("hecho", aplicado());
+    check.checked = aplicado();
     actualizarResumen(resultado);
     mostrarCodigos(resultado);
   };
   lote.addEventListener("input", () => {
-    guardarLote(clave, lote.value.trim().toUpperCase());
+    guardarLoteAsiento(empresa, asiento, lote.value.trim().toUpperCase());
     refrescar();
   });
-  lote.addEventListener("blur", () => { lote.value = leerLote(clave); });
+  lote.addEventListener("blur", () => { lote.value = leerLoteAsiento(empresa, asiento); });
   check.addEventListener("change", () => {
     guardarAplicado(clave, check.checked);
     refrescar();
@@ -245,7 +286,9 @@ function tarjeta(resultado, asiento, numero) {
 
 function actualizarResumen(resultado) {
   const hechos = resultado.asientos
-    .filter((a) => estaAplicado(claveAsiento(resultado.empresa, a))).length;
+    .filter((a) => estaAplicado(resultado.empresa, a)).length;
+  const conc = conciliar(resultado);
+  const cuenta = (estado) => conc.filter((f) => f.estado === estado).length;
   const total = resultado.asientos.length;
   const resumen = $("resumen");
   resumen.hidden = false;
@@ -262,16 +305,47 @@ function actualizarResumen(resultado) {
     dato(`${resultado.no_reconocidas.length}`, "filas no reconocidas"),
     dato(`${resultado.aplicadas}`, "filas azules ya con lote"),
   );
+  if (conc.length) {
+    resumen.append(
+      dato(`${cuenta("falta")}`, "códigos por pegar en el Excel"),
+      dato(`${cuenta("ok")}`, "códigos ya confirmados"),
+    );
+    if (cuenta("distinto")) resumen.append(dato(`${cuenta("distinto")}`, "códigos que no coinciden"));
+  }
 }
 
-// Códigos para volver al Excel: cada fila (pestaña y fila) con su lote.
-function mostrarCodigos(resultado) {
-  const filas = [];
-  for (const a of resultado.asientos) {
-    const lote = leerLote(claveAsiento(resultado.empresa, a));
-    if (!lote) continue;
-    for (const o of a.origen) if (!o.referencia) filas.push({ ...o, lote });
+// Compara los códigos guardados en la página con los del Excel cargado.
+//   ok: el Excel tiene ese código · falta: aún sin código · distinto: otro código.
+function conciliar(resultado) {
+  const enExcel = new Map(); // firma -> [{codigo, fila}]
+  for (const o of resultado.con_codigo || []) {
+    const lista = enExcel.get(firma(o)) || [];
+    lista.push(o);
+    enExcel.set(firma(o), lista);
   }
+  const filaActual = new Map(); // firma -> fila en el Excel cargado (si se movió)
+  for (const a of resultado.asientos) for (const o of a.origen) filaActual.set(firma(o), o.fila);
+
+  return lotesGuardados(resultado.empresa, resultado.periodo).map((g) => {
+    const encontrados = enExcel.get(firma(g)) || [];
+    const igual = encontrados.find((o) => o.codigo.toUpperCase() === g.lote);
+    if (igual) return { ...g, fila: igual.fila, estado: "ok" };
+    if (encontrados.length) {
+      return { ...g, fila: encontrados[0].fila, estado: "distinto", codigoExcel: encontrados[0].codigo };
+    }
+    return { ...g, fila: filaActual.get(firma(g)) ?? g.fila, estado: "falta" };
+  });
+}
+
+const ESTADOS = {
+  falta: ["⏳ Falta pegar", "est-falta"],
+  ok: ["✅ Ya en el Excel", "est-ok"],
+  distinto: ["⚠️ No coincide", "est-distinto"],
+};
+
+// Códigos para volver al Excel, con su estado de conciliación.
+function mostrarCodigos(resultado) {
+  const filas = conciliar(resultado);
   const orden = Object.fromEntries((resultado.orden_hojas || []).map((h, i) => [h, i]));
   filas.sort((x, y) => (orden[x.hoja] ?? 99) - (orden[y.hoja] ?? 99) || x.fila - y.fila);
 
@@ -279,24 +353,48 @@ function mostrarCodigos(resultado) {
   caja.innerHTML = "";
   caja.hidden = !filas.length;
   if (!filas.length) return;
-  caja.appendChild(el("h2", "", "Códigos para pegar en el Excel"));
+
+  const titulo = el("div", "titulo-codigos");
+  titulo.appendChild(el("h2", "", "Códigos para pegar en el Excel"));
+  const confirmados = filas.filter((f) => f.estado === "ok");
+  if (confirmados.length) {
+    const limpiar = el("button", "mini", `Quitar los ${confirmados.length} ya confirmados`);
+    limpiar.title = "Borra de la página los códigos que el Excel ya tiene";
+    limpiar.addEventListener("click", () => {
+      confirmados.forEach((f) => localStorage.removeItem(f.clave));
+      actualizarResumen(resultado);
+      mostrarCodigos(resultado);
+    });
+    titulo.appendChild(limpiar);
+  }
+  caja.appendChild(titulo);
   caja.appendChild(el("p", "sub",
-    "Ordenados por pestaña y fila. Clic en el código para copiarlo. " +
-    "Los BCR llevan el mismo código en las dos cuentas."));
+    "Ordenados por pestaña y fila. Clic en el código para copiarlo. Los BCR llevan " +
+    "el mismo código en las dos cuentas. Vuelve a cargar el Excel actualizado para " +
+    "comprobar que quedaron pegados."));
+
   const tabla = el("table", "lineas");
   const cab = tabla.createTHead().insertRow();
-  for (const c of ["Pestaña", "Fila", "Fecha", "Concepto", "Lado", "Monto", "Código AX"]) {
+  for (const c of ["Estado", "Pestaña", "Fila", "Fecha", "Concepto", "Lado", "Monto", "Código AX"]) {
     cab.appendChild(el("th", "", c));
   }
   const cuerpo = tabla.createTBody();
   let hojaAnterior = null;
   for (const f of filas) {
     const tr = cuerpo.insertRow();
-    if (f.hoja !== hojaAnterior) tr.className = "nueva-hoja";
+    tr.classList.add(ESTADOS[f.estado][1]);
+    if (f.hoja !== hojaAnterior) tr.classList.add("nueva-hoja");
     hojaAnterior = f.hoja;
+    const estadoTd = el("td", "estado-fila", ESTADOS[f.estado][0]);
+    if (f.estado === "distinto") estadoTd.title = `En el Excel dice ${f.codigoExcel}`;
+    tr.appendChild(estadoTd);
     for (const v of [f.hoja, f.fila, f.fecha, f.concepto, f.lado]) tr.appendChild(el("td", "", String(v)));
     tr.appendChild(el("td", "num", formatoMonto.format(f.monto)));
-    tr.appendChild(celdaCopiable(f.lote, f.lote, "codigo"));
+    const codigo = celdaCopiable(f.lote, f.lote, "codigo");
+    if (f.estado === "distinto") {
+      codigo.appendChild(el("span", "excel-dice", ` (Excel: ${f.codigoExcel})`));
+    }
+    tr.appendChild(codigo);
   }
   caja.appendChild(tabla);
 }

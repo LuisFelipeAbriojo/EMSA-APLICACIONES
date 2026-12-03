@@ -314,5 +314,9 @@ def procesar(por_hoja: dict[str, list[Movimiento]], cfg: dict, empresa: str,
         "pendientes": len(pendientes),
         "aplicadas": aplicadas,
         "asientos": [a.a_dict() for a in asientos],
+        # Para conciliar: filas del mes que ya tienen código de lote en el Excel.
+        "con_codigo": [{**_origen(m)[0], "codigo": m.codigo}
+                       for m in ctx.todos
+                       if m.codigo and inicio <= m.fecha <= fin],
         "no_reconocidas": no_reconocidas,
     }
