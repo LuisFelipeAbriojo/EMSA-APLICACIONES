@@ -31,7 +31,9 @@ async function iniciar() {
   pyodide = await loadPyodide();
   pyodide.FS.mkdirTree("/home/pyodide/aplicador");
   for (const archivo of ARCHIVOS_PY) {
-    const codigo = await (await fetch(`aplicador/${archivo}`, { cache: "no-store" })).text();
+    const respuesta = await fetch(`aplicador/${archivo}`, { cache: "no-store" });
+    if (!respuesta.ok) throw new Error(`No se pudo cargar aplicador/${archivo} (${respuesta.status})`);
+    const codigo = await respuesta.text();
     pyodide.FS.writeFile(`/home/pyodide/aplicador/${archivo}`, codigo);
   }
   pyodide.runPython("import aplicador.web");
