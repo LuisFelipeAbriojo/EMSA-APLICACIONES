@@ -29,7 +29,7 @@
       }
     },
     "ECNA": {
-      "codigo_ax": null,
+      "codigo_ax": "ecna",
       "prefijo_lote": "ECNA",
       "hojas": {
         "BCP$":  { "banco": "BCP", "moneda": "USD", "cuenta": "BCPUSDECNA" },
@@ -37,7 +37,7 @@
       }
     },
     "ECSA": {
-      "codigo_ax": null,
+      "codigo_ax": "ecsa",
       "prefijo_lote": "EC-",
       "hojas": {
         "BCP$":  { "banco": "BCP",  "moneda": "USD", "cuenta": "BCPUSDECSA" },
