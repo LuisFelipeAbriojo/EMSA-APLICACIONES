@@ -78,7 +78,24 @@ button:disabled { opacity: .55; cursor: wait; }
   padding: 3px 6px;
 }
 .descripcion:hover { border-color: var(--azul-osc); background: #f0f5ff; }
-.marca { margin-left: auto; font-size: 13px; color: var(--suave); cursor: pointer; }
+.marca { margin-left: auto; display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--suave); }
+.marca .check { cursor: pointer; white-space: nowrap; }
+.lote {
+  font: inherit; font-family: Consolas, "Cascadia Mono", monospace; font-size: 13.5px;
+  width: 150px; padding: 5px 8px; border: 1px solid var(--linea); border-radius: 6px;
+  text-transform: uppercase;
+}
+.lote:focus { outline: 2px solid var(--azul); border-color: var(--azul-osc); }
+.asiento.hecho .lote { background: #e7f5ee; border-color: var(--verde); color: var(--verde); font-weight: 600; }
+
+#codigos {
+  margin-top: 26px; background: var(--papel); border: 1px solid var(--linea);
+  border-left: 5px solid var(--verde); border-radius: var(--radio); padding: 14px 16px;
+}
+#codigos h2 { font-size: 17px; margin: 0; }
+#codigos td.codigo { font-family: Consolas, "Cascadia Mono", monospace; font-weight: 700; color: var(--verde); }
+#codigos tr.nueva-hoja td { border-top: 2px solid var(--linea); }
+#codigos td:nth-child(4) { white-space: normal; }
 
 .lineas { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13.5px; }
 .lineas th {

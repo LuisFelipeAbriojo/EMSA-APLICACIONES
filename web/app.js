@@ -116,10 +116,23 @@ function celdaCopiable(mostrar, valorCopia, clase = "") {
   return td;
 }
 
-// ------------------------------------------------------------ aplicados
+// ------------------------------------------------- aplicados y códigos AX
+// Se guardan en el navegador (localStorage), por asiento.
 function claveAsiento(empresa, asiento) {
   const filas = asiento.origen.map((o) => `${o.hoja}:${o.fila}`).join("|");
-  return `aplicado:${empresa}:${asiento.descripcion}:${filas}`;
+  return `${empresa}:${asiento.descripcion}:${filas}`;
+}
+const leerLote = (clave) => localStorage.getItem(`lote:${clave}`) || "";
+const estaAplicado = (clave) =>
+  localStorage.getItem(`aplicado:${clave}`) === "1" || leerLote(clave) !== "";
+
+function guardarLote(clave, lote) {
+  if (lote) localStorage.setItem(`lote:${clave}`, lote);
+  else localStorage.removeItem(`lote:${clave}`);
+}
+function guardarAplicado(clave, si) {
+  if (si) localStorage.setItem(`aplicado:${clave}`, "1");
+  else localStorage.removeItem(`aplicado:${clave}`);
 }
 
 // ---------------------------------------------------------------- render
@@ -177,7 +190,7 @@ function tablaLineas(asiento) {
 function tarjeta(resultado, asiento, numero) {
   const clave = claveAsiento(resultado.empresa, asiento);
   const art = el("article", "asiento");
-  art.classList.toggle("hecho", localStorage.getItem(clave) === "1");
+  art.classList.toggle("hecho", estaAplicado(clave));
 
   const cab = el("div", "cabecera");
   cab.appendChild(el("span", "numero", `${numero}`));
@@ -187,17 +200,34 @@ function tarjeta(resultado, asiento, numero) {
   desc.addEventListener("click", () => copiar(asiento.descripcion, desc));
   cab.appendChild(desc);
 
-  const marca = el("label", "marca");
+  const marca = el("div", "marca");
+  const lote = el("input", "lote");
+  lote.type = "text";
+  lote.placeholder = `Lote AX (${resultado.prefijo_lote || ""}…)`;
+  lote.title = "Pega aquí el número de lote que te devuelve AX";
+  lote.value = leerLote(clave);
+  const etiqueta = el("label", "check");
   const check = el("input");
   check.type = "checkbox";
-  check.checked = art.classList.contains("hecho");
-  check.addEventListener("change", () => {
-    art.classList.toggle("hecho", check.checked);
-    if (check.checked) localStorage.setItem(clave, "1");
-    else localStorage.removeItem(clave);
+  check.checked = estaAplicado(clave);
+  etiqueta.append(check, " Aplicado");
+
+  const refrescar = () => {
+    art.classList.toggle("hecho", estaAplicado(clave));
+    check.checked = estaAplicado(clave);
     actualizarResumen(resultado);
+    mostrarCodigos(resultado);
+  };
+  lote.addEventListener("input", () => {
+    guardarLote(clave, lote.value.trim().toUpperCase());
+    refrescar();
   });
-  marca.append(check, " Aplicado");
+  lote.addEventListener("blur", () => { lote.value = leerLote(clave); });
+  check.addEventListener("change", () => {
+    guardarAplicado(clave, check.checked);
+    refrescar();
+  });
+  marca.append(lote, etiqueta);
   cab.appendChild(marca);
   art.appendChild(cab);
 
@@ -206,7 +236,8 @@ function tarjeta(resultado, asiento, numero) {
 
   const origen = el("p", "origen");
   origen.textContent = "Excel: " + asiento.origen
-    .map((o) => `${o.hoja} fila ${o.fila} (${o.lado} ${formatoMonto.format(o.monto)})`)
+    .map((o) => `${o.hoja} fila ${o.fila} (${o.lado} ${formatoMonto.format(o.monto)})`
+      + (o.referencia ? " [cargo, referencia]" : ""))
     .join(" · ");
   art.appendChild(origen);
   return art;
@@ -214,7 +245,7 @@ function tarjeta(resultado, asiento, numero) {
 
 function actualizarResumen(resultado) {
   const hechos = resultado.asientos
-    .filter((a) => localStorage.getItem(claveAsiento(resultado.empresa, a)) === "1").length;
+    .filter((a) => estaAplicado(claveAsiento(resultado.empresa, a))).length;
   const total = resultado.asientos.length;
   const resumen = $("resumen");
   resumen.hidden = false;
@@ -233,6 +264,43 @@ function actualizarResumen(resultado) {
   );
 }
 
+// Códigos para volver al Excel: cada fila (pestaña y fila) con su lote.
+function mostrarCodigos(resultado) {
+  const filas = [];
+  for (const a of resultado.asientos) {
+    const lote = leerLote(claveAsiento(resultado.empresa, a));
+    if (!lote) continue;
+    for (const o of a.origen) if (!o.referencia) filas.push({ ...o, lote });
+  }
+  const orden = Object.fromEntries((resultado.orden_hojas || []).map((h, i) => [h, i]));
+  filas.sort((x, y) => (orden[x.hoja] ?? 99) - (orden[y.hoja] ?? 99) || x.fila - y.fila);
+
+  const caja = $("codigos");
+  caja.innerHTML = "";
+  caja.hidden = !filas.length;
+  if (!filas.length) return;
+  caja.appendChild(el("h2", "", "Códigos para pegar en el Excel"));
+  caja.appendChild(el("p", "sub",
+    "Ordenados por pestaña y fila. Clic en el código para copiarlo. " +
+    "Los BCR llevan el mismo código en las dos cuentas."));
+  const tabla = el("table", "lineas");
+  const cab = tabla.createTHead().insertRow();
+  for (const c of ["Pestaña", "Fila", "Fecha", "Concepto", "Lado", "Monto", "Código AX"]) {
+    cab.appendChild(el("th", "", c));
+  }
+  const cuerpo = tabla.createTBody();
+  let hojaAnterior = null;
+  for (const f of filas) {
+    const tr = cuerpo.insertRow();
+    if (f.hoja !== hojaAnterior) tr.className = "nueva-hoja";
+    hojaAnterior = f.hoja;
+    for (const v of [f.hoja, f.fila, f.fecha, f.concepto, f.lado]) tr.appendChild(el("td", "", String(v)));
+    tr.appendChild(el("td", "num", formatoMonto.format(f.monto)));
+    tr.appendChild(celdaCopiable(f.lote, f.lote, "codigo"));
+  }
+  caja.appendChild(tabla);
+}
+
 function mostrar(resultado) {
   actualizarResumen(resultado);
   const cont = $("asientos");
@@ -244,6 +312,7 @@ function mostrar(resultado) {
     cont.appendChild(el("p", "vacio", "No hay filas azules pendientes en este mes."));
   }
   resultado.asientos.forEach((a, i) => cont.appendChild(tarjeta(resultado, a, i + 1)));
+  mostrarCodigos(resultado);
 
   const nr = $("no-reconocidas");
   nr.innerHTML = "";

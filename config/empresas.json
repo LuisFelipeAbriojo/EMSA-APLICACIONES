@@ -16,7 +16,7 @@
         "BCP$":   { "banco": "BCP",  "moneda": "USD", "cuenta": "BCPUSDONE" },
         "BCP S":  { "banco": "BCP",  "moneda": "PEN", "cuenta": "BCPSOLONE" },
         "BBVA$":  { "banco": "BBVA", "moneda": "USD", "cuenta": "BBVAUSDONE" },
-        "BBVA S": { "banco": "BBVA", "moneda": "PEN", "cuenta": null }
+        "BBVA S": { "banco": "BBVA", "moneda": "PEN", "cuenta": "BBVASOLONE" }
       }
     }
   }

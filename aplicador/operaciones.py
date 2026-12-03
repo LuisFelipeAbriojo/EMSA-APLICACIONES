@@ -93,10 +93,13 @@ class _Contexto:
         )
 
 
-def _origen(*movs) -> list[dict]:
+def _origen(*movs, referencia: bool = False) -> list[dict]:
+    """Filas del Excel de un asiento. `referencia` marca filas que solo se
+    consultaron (el cargo de un abono) y que no reciben el código de lote."""
     return [{"hoja": m.hoja, "fila": m.fila, "fecha": fmt.fecha_linea(m.fecha),
              "concepto": m.concepto, "monto": m.monto,
-             "lado": "DEBE" if m.es_entrada else "HABER"}
+             "lado": "DEBE" if m.es_entrada else "HABER",
+             "referencia": referencia}
             for m in movs if m is not None]
 
 
@@ -147,7 +150,8 @@ def _overnight(ctx: _Contexto, m: Movimiento) -> Asiento:
         ctx.linea_banco(m, desc, m.debe, entrada=True),
     ]
     ctx.usar(m)
-    return Asiento("ABONO OVERNIGHT", desc, lineas, _origen(m, cargo), avisos)
+    origen = _origen(m) + _origen(cargo, referencia=True)
+    return Asiento("ABONO OVERNIGHT", desc, lineas, origen, avisos)
 
 
 # --------------------------------------------------------------------- BCR
@@ -304,6 +308,8 @@ def procesar(por_hoja: dict[str, list[Movimiento]], cfg: dict, empresa: str,
     return {
         "empresa": empresa,
         "codigo_ax": ctx.emp["codigo_ax"],
+        "prefijo_lote": ctx.emp.get("prefijo_lote", ""),
+        "orden_hojas": list(por_hoja),
         "periodo": f"{mes:02d}/{anio}",
         "pendientes": len(pendientes),
         "aplicadas": aplicadas,
