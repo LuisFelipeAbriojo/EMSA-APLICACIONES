@@ -50,6 +50,103 @@
         "IBKS":  { "banco": "IBK",  "moneda": "PEN", "cuenta": "IBKSOLECSA" }
       },
       "hojas_cerradas": ["BIF$", "SANT$"]
+    },
+    "ICP": {
+      "codigo_ax": "ipsa",
+      "prefijo_lote": "IP",
+      "hojas": {
+        "BCP$":      { "banco": "BCP", "moneda": "USD", "cuenta": "BCPUSDIPSA" },
+        "BCP S":     { "banco": "BCP", "moneda": "PEN", "cuenta": "BCPSOLIPSA" },
+        "BBVA$":     { "banco": "BBVA", "moneda": "USD", "cuenta": "BBVAUSDIPS" },
+        "BBVA S":    { "banco": "BBVA", "moneda": "PEN", "cuenta": "BBVASIPSA" },
+        "SBK$":      { "banco": "SBK", "moneda": "USD", "cuenta": "SCTUSDIPSA" },
+        "SBK S":     { "banco": "SBK", "moneda": "PEN", "cuenta": "SCTSOLIPSA" },
+        "IBK$":      { "banco": "IBK", "moneda": "USD", "cuenta": "IBKUSDIPSA" },
+        "IBK S":     { "banco": "IBK", "moneda": "PEN", "cuenta": "IBKSIPSA" },
+        "BIF$":      { "banco": "BIF", "moneda": "USD", "cuenta": "BIFUSDIPSA" },
+        "BIF S":     { "banco": "BIF", "moneda": "PEN", "cuenta": "BIFSOLIPSA" },
+        "PICHINCHA": { "banco": "PICHINCHA", "moneda": "USD", "cuenta": "BFUSD" },
+        "SANTANDER": { "banco": "SANTANDER", "moneda": "USD", "cuenta": "SANTUSDIPS" },
+        "BCI":       { "banco": "BCI", "moneda": "USD", "cuenta": "BCIUSDIPSA" },
+        "GNB":       { "banco": "GNB", "moneda": "USD", "cuenta": "GNBUSDIPSA" }
+      }
+    },
+    "SBSA": {
+      "codigo_ax": null,
+      "prefijo_lote": "SB-",
+      "hojas": {
+        "BCP $":     { "banco": "BCP", "moneda": "USD", "cuenta": "BCPUSDSBSA" },
+        "BCP S":     { "banco": "BCP", "moneda": "PEN", "cuenta": "BCPSOLSBSA" },
+        "BBVA$":     { "banco": "BBVA", "moneda": "USD", "cuenta": "BBVAUSDSBS" },
+        "BBVA S":    { "banco": "BBVA", "moneda": "PEN", "cuenta": "BBVASOLSBS" },
+        "SBK$":      { "banco": "SBK", "moneda": "USD", "cuenta": "SBKUSDSBSA" },
+        "SBK S":     { "banco": "SBK", "moneda": "PEN", "cuenta": "SBKSOLSBSA" },
+        "IBK$":      { "banco": "IBK", "moneda": "USD", "cuenta": "IBKUSDSBSA" },
+        "IBK S":     { "banco": "IBK", "moneda": "PEN", "cuenta": "IBKSOLSBSA" },
+        "BIF$":      { "banco": "BIF", "moneda": "USD", "cuenta": "BIFUSDSBSA" },
+        "BIF S":     { "banco": "BIF", "moneda": "PEN", "cuenta": "BIFSOLSBSA" },
+        "PICHINCHA": { "banco": "PICHINCHA", "moneda": "USD", "cuenta": "FINUSDSBSA" },
+        "SANTANDER": { "banco": "SANTANDER", "moneda": "USD", "cuenta": "SANTUSDSBS" },
+        "BCI":       { "banco": "BCI", "moneda": "USD", "cuenta": "BCIUSDSBSA" },
+        "GNB":       { "banco": "GNB", "moneda": "USD", "cuenta": "GNBUSDSBSA" }
+      }
+    },
+    "ELSA": {
+      "codigo_ax": null,
+      "prefijo_lote": "EL",
+      "hojas": {
+        "BCP$":  { "banco": "BCP", "moneda": "USD", "cuenta": "BCPUSDELSA" },
+        "BCPS":  { "banco": "BCP", "moneda": "PEN", "cuenta": "BCPSOLELSA" },
+        "BBVA$": { "banco": "BBVA", "moneda": "USD", "cuenta": "BBVAUSDELS" },
+        "BBVAS": { "banco": "BBVA", "moneda": "PEN", "cuenta": "BBVASELSA" },
+        "SBK$":  { "banco": "SBK", "moneda": "USD", "cuenta": "SCTUSDELSA" },
+        "SBKS":  { "banco": "SBK", "moneda": "PEN", "cuenta": "SCTSOLELSA" },
+        "IBK$":  { "banco": "IBK", "moneda": "USD", "cuenta": "IBKUSDELSA" }
+      }
+    },
+    "TIRO ALTO": {
+      "codigo_ax": null,
+      "prefijo_lote": "TASA-",
+      "hojas": {
+        "BCP$":  { "banco": "BCP", "moneda": "USD", "cuenta": "BCPUSDTAS2" },
+        "BCP S": { "banco": "BCP", "moneda": "PEN", "cuenta": "BCPSOLTAS2" }
+      }
+    },
+    "REVO": {
+      "codigo_ax": "rmsa",
+      "prefijo_lote": "RM",
+      "cuentas_contables": {"comision": "95391001"},
+      "nota_comision": "En REVO agrega a mano las dimensiones adicionales de la 95391001.",
+      "hojas": {
+        "BCP$":                  { "banco": "BCP", "moneda": "USD", "cuenta": "BCPUSDRMSA" },
+        "BCP S 069":             { "banco": "BCP (069)", "moneda": "PEN", "cuenta": "BCPSOLRMSA" },
+        "RECAUDADORA BCP S 098": { "banco": "BCP (098)", "moneda": "PEN", "cuenta": "BCPSOL3RM" },
+        "BBVA$":                 { "banco": "BBVA", "moneda": "USD", "cuenta": "BBVAUSDRM" },
+        "BBVA S":                { "banco": "BBVA", "moneda": "PEN", "cuenta": "BBVASOLRM" },
+        "SBK$":                  { "banco": "SBK", "moneda": "USD", "cuenta": "SCTUSDRMSA" },
+        "SBK S":                 { "banco": "SBK", "moneda": "PEN", "cuenta": "SCTSOLRMSA" },
+        "BIF$":                  { "banco": "BIF", "moneda": "USD", "cuenta": "BIFUSDRMSA" },
+        "SANTANDER $":           { "banco": "SANTANDER", "moneda": "USD", "cuenta": "SANTAUSDME" },
+        "SANTANDER S":           { "banco": "SANTANDER", "moneda": "PEN", "cuenta": "SANTSOLESS" }
+      }
+    },
+    "ESSA": {
+      "codigo_ax": "essa",
+      "prefijo_lote": "ES",
+      "cuentas_contables": {"comision": "95391001"},
+      "hojas": {
+        "BCP$":                  { "banco": "BCP", "moneda": "USD", "cuenta": "BCPUSD93ES" },
+        "BCP S 089":             { "banco": "BCP (089)", "moneda": "PEN", "cuenta": "BCPMNESSA3" },
+        "RECAUDADORA BCP S 009": { "banco": "BCP (009)", "moneda": "PEN", "cuenta": "BCPSOLESSA" },
+        "BBVA$":                 { "banco": "BBVA", "moneda": "USD", "cuenta": "BBVAUSDESS" },
+        "BBVA S":                { "banco": "BBVA", "moneda": "PEN", "cuenta": "BBVASOLESS" },
+        "SBK$":                  { "banco": "SBK", "moneda": "USD", "cuenta": "SCTUSDESSA" },
+        "SBK S":                 { "banco": "SBK", "moneda": "PEN", "cuenta": "SCTSOLESSA" },
+        "IBK$":                  { "banco": "IBK", "moneda": "USD", "cuenta": "IBKUSDESSA" },
+        "IBK S":                 { "banco": "IBK", "moneda": "PEN", "cuenta": "IBKSOLESSA" },
+        "BIF$":                  { "banco": "BIF", "moneda": "USD", "cuenta": "BIFUSDESSA" },
+        "BIF S":                 { "banco": "BIF", "moneda": "PEN", "cuenta": "BIFSOLESSA" }
+      }
     }
   }
 }

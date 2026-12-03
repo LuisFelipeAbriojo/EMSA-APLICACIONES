@@ -7,6 +7,8 @@ from .xlsx import Libro, indice_columna, serial_a_fecha
 
 ENCABEZADOS = {"FECHA", "CONCEPTO", "DEBE", "HABER", "SALDO"}
 OBLIGATORIOS = {"FECHA", "CONCEPTO", "DEBE", "HABER"}
+# Otros títulos que significan lo mismo (p. ej. ELSA).
+ALIAS = {"DESCRIPCION DE TRANSACCION": "CONCEPTO", "DESCRIPCIÓN DE TRANSACCIÓN": "CONCEPTO"}
 FILAS_BUSQUEDA_ENCABEZADO = 20
 SERIAL_MIN, SERIAL_MAX = 30000, 80000  # fechas entre 1982 y 2119
 
@@ -36,14 +38,20 @@ def leer_hoja(libro: Libro, nombre: str, color_azul: str, desde: date,
             if n_fila > FILAS_BUSQUEDA_ENCABEZADO:
                 break
             encontradas = {}
+            col_ax = None
             for col, (valor, _) in sorted(celdas.items()):
                 titulo = _texto(valor)
+                titulo = ALIAS.get(titulo, titulo)
                 if titulo in ENCABEZADOS and titulo not in encontradas:
                     encontradas[titulo] = col
+                elif col_ax is None and "AX" in titulo.replace("/", " ").split():
+                    col_ax = col  # columna titulada "AX" o "SAP / AX"
             if OBLIGATORIOS <= encontradas.keys():
                 columnas = encontradas
                 if col_codigo:
                     i_codigo = indice_columna(col_codigo.upper())
+                elif col_ax is not None:
+                    i_codigo = col_ax
                 elif "SALDO" in columnas:
                     i_codigo = columnas["SALDO"] + 1
                 ultima = max(columnas.values()) if i_codigo is None else i_codigo

@@ -25,6 +25,7 @@ CFG = {
                 "BCP S": {"banco": "BCP", "moneda": "PEN", "cuenta": "BCPSOLONE"},
                 "BBVA$": {"banco": "BBVA", "moneda": "USD", "cuenta": "BBVAUSDONE"},
                 "IBK S": {"banco": "IBK", "moneda": "PEN", "cuenta": None},
+                "IBK$": {"banco": "IBK", "moneda": "USD", "cuenta": "IBKUSDONE"},
             },
         }
     },
@@ -90,6 +91,21 @@ class Asientos(unittest.TestCase):
         self.assertEqual((com["cuenta"], com["debito"]), ("95391007", 5.3))
         self.assertTrue(sal["falta_cuenta"])
         self.assertEqual((sal["credito"], ent["debito"]), (12005.30, 12000))
+
+    def test_bcr_mismo_monto_empareja_por_banco_de_ambos_lados(self):
+        # Dos entradas iguales el mismo día: cada salida va con la que la nombra.
+        r = correr([
+            mov("BCP$", 5, 1, "BCR AL IBK", haber=125006),
+            mov("BBVA$", 6, 1, "BCR AL IBK", haber=125000),
+            mov("IBK$", 1, 1, "BCR DEL BBVA", debe=125000),
+            mov("IBK$", 2, 1, "BCR DEL BCP", debe=125000),
+        ])
+        pares = {a["descripcion"]: [(o["hoja"], o["fila"]) for o in a["origen"]]
+                 for a in r["asientos"]}
+        self.assertEqual(pares, {
+            "011226 LA BCR DEL BCP AL IBK $125K": [("BCP$", 5), ("IBK$", 2)],
+            "011226 LA BCR DEL BBVA AL IBK $125K": [("BBVA$", 6), ("IBK$", 1)],
+        })
 
     def test_overnight_cargo_y_abono(self):
         r = correr([

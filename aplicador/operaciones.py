@@ -170,15 +170,22 @@ def _traspaso(ctx: _Contexto, m: Movimiento, tipo: str):
     """Busca la otra cuenta de un traspaso entre cuentas propias (mismo día,
     misma moneda, sentido contrario, la salida igual o algo mayor por la
     comisión). Devuelve (salida, entrada); la que no se encuentre es None."""
-    mencionado = _banco_mencionado(m.concepto) if tipo == "BCR" else None
+    def coincide(mov_concepto: Movimiento, mov_banco: Movimiento) -> bool:
+        """¿El banco que nombra un concepto es el de la otra fila?"""
+        if tipo != "BCR":
+            return True
+        nombre = _banco_mencionado(mov_concepto.concepto)
+        etiqueta = ctx.banco(mov_banco).upper()
+        return nombre is None or nombre in etiqueta or etiqueta in nombre
 
     def puntaje(c: Movimiento):
         salida, entrada = (m, c) if not m.es_entrada else (c, m)
         diferencia = round(salida.haber - entrada.debe, 2)
         if diferencia < 0 or diferencia > TOLERANCIA_COMISION:
             return None
-        banco_ok = mencionado is None or mencionado in ctx.banco(c).upper()
-        return (not banco_ok, diferencia, c.fila)
+        # Ambos lados deben nombrar al otro: "BCR AL SANTANDER" con "BCR DEL BCP".
+        fallos = (not coincide(m, c)) + (not coincide(c, m))
+        return (fallos, diferencia, c.fila)
 
     candidatos = []
     for c in ctx.todos:
