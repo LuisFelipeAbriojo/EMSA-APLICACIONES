@@ -63,7 +63,7 @@ class Formato(unittest.TestCase):
         self.assertEqual(tipo_de("TRANSF. A 098"), "BCR")
         self.assertEqual(tipo_de("CAMBIO DOLARES CON ICP TC 3.4680"), "CAMBIO")
         self.assertIsNone(tipo_de("COMPRA RSAC BVP245"))
-        self.assertIsNone(tipo_de("REEMBOLSO CAJA"))
+        self.assertEqual(tipo_de("REEMBOLSO DE CAJA"), "REEMBOLSO")
 
 
 class Asientos(unittest.TestCase):
@@ -127,6 +127,18 @@ class Asientos(unittest.TestCase):
         self.assertEqual((pen["cuenta"], pen["debito"], pen["tipo_tr"]), ("BCPSOLONE", 119000, "001"))
         self.assertEqual((usd["cuenta"], usd["credito"], usd["tipo_tr"]), ("BCPUSDONE", 35000, "003"))
 
+    def test_reembolso_caja(self):
+        r = correr([
+            mov("BCP S", 7, 26, "REEMBOLSO CAJA", haber=6945.91),
+            mov("BCP$", 3, 26, "REEMBOLSO CAJA", debe=6945.91, azul=False),  # otra moneda
+            mov("IBK S", 4, 26, "REEMBOLSO DE CAJA", debe=6945.91, azul=False),
+        ])
+        a, = r["asientos"]
+        self.assertEqual(a["descripcion"], "261226 LA REEMBOL CAJA")
+        self.assertEqual([(l["debito"], l["credito"], l["tipo_tr"]) for l in a["lineas"]],
+                         [(6945.91, None, "001"), (None, 6945.91, "003")])
+        self.assertEqual([o["hoja"] for o in a["origen"]], ["IBK S", "BCP S"])
+
     def test_orden_por_hoja_y_fila(self):
         # El orden de las hojas es el del Excel (orden de inserción), no la fecha.
         r = correr([
@@ -143,7 +155,7 @@ class Asientos(unittest.TestCase):
             mov("BCP$", 1, 2, "BCR DEL BBVA", debe=5000, codigo="OSAC-9"),  # ya aplicada
             mov("BCP$", 2, 2, "BCR DEL BBVA", debe=6000, azul=False),  # no es mía
             mov("BCP$", 3, 28, "BCR DEL BBVA", debe=7000, mes=11),  # mes anterior
-            mov("BCP$", 4, 3, "REEMBOLSO CAJA", haber=100),  # no reconocida
+            mov("BCP$", 4, 3, "PAGO PROVEEDOR", haber=100),  # no reconocida
         ])
         self.assertEqual(r["asientos"], [])
         self.assertEqual([o["fila"] for o in r["no_reconocidas"]], [4])

@@ -18,6 +18,39 @@
         "BBVA$":  { "banco": "BBVA", "moneda": "USD", "cuenta": "BBVAUSDONE" },
         "BBVA S": { "banco": "BBVA", "moneda": "PEN", "cuenta": "BBVASOLONE" }
       }
+    },
+    "T1": {
+      "codigo_ax": "t1sa",
+      "prefijo_lote": "T1",
+      "hojas": {
+        "BCP$":       { "banco": "BCP", "moneda": "USD", "cuenta": "BCPUSDT1SA" },
+        "BCP S":      { "banco": "BCP", "moneda": "PEN", "cuenta": "BCPSOLT1SA" },
+        "BCP S CAJA": { "banco": "BCP CAJA", "moneda": "PEN", "cuenta": "BCPSOLT1S2" }
+      }
+    },
+    "ECNA": {
+      "codigo_ax": null,
+      "prefijo_lote": "ECNA",
+      "hojas": {
+        "BCP$":  { "banco": "BCP", "moneda": "USD", "cuenta": "BCPUSDECNA" },
+        "BCP S": { "banco": "BCP", "moneda": "PEN", "cuenta": "BCPSOLECNA" }
+      }
+    },
+    "ECSA": {
+      "codigo_ax": null,
+      "prefijo_lote": "EC-",
+      "hojas": {
+        "BCP$":  { "banco": "BCP",  "moneda": "USD", "cuenta": "BCPUSDECSA" },
+        "BCPS":  { "banco": "BCP",  "moneda": "PEN", "cuenta": "BCPSOLECSA" },
+        "BBVA$": { "banco": "BBVA", "moneda": "USD", "cuenta": "BBVAUSDECS" },
+        "BBVAS": { "banco": "BBVA", "moneda": "PEN", "cuenta": "BBVASOLECS" },
+        "SBK$":  { "banco": "SBK",  "moneda": "USD", "cuenta": "SBKUSDECSA" },
+        "SBKS":  { "banco": "SBK",  "moneda": "PEN", "cuenta": "SBKSOLECSA" },
+        "IBK$":  { "banco": "IBK",  "moneda": "USD", "cuenta": "IBKUSDECSA" },
+        "IBKS":  { "banco": "IBK",  "moneda": "PEN", "cuenta": "IBKSOLECSA" },
+        "BIF$":  { "banco": "BIF",  "moneda": "USD", "cuenta": null },
+        "SANT$": { "banco": "SANT", "moneda": "USD", "cuenta": null }
+      }
     }
   }
 }

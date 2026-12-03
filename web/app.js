@@ -190,7 +190,10 @@ function tablaLineas(asiento) {
     const credito = ln.credito == null ? "" : ln.credito.toFixed(2);
 
     fila.appendChild(celdaCopiable(ln.fecha, ln.fecha));
-    fila.appendChild(celdaCopiable(ln.empresa, ln.empresa));
+    const empresaTd = celdaCopiable(ln.empresa, ln.falta_empresa ? "" : ln.empresa,
+      ln.falta_empresa ? "falta" : "");
+    if (ln.falta_empresa) empresaTd.title = "Falta el código AX de la empresa en config/empresas.json";
+    fila.appendChild(empresaTd);
     fila.appendChild(celdaCopiable(ln.tipo_cuenta, ln.tipo_cuenta));
     const cuenta = celdaCopiable(ln.cuenta, ln.falta_cuenta ? "" : ln.cuenta,
       ln.falta_cuenta ? "falta" : "");

@@ -72,6 +72,7 @@ button:disabled { opacity: .55; cursor: wait; }
 }
 .tipo-cargo, .tipo-abono { background: #e7f5ee; color: var(--verde); }
 .tipo-cambio { background: #f3e9fb; color: #6b2f9a; }
+.tipo-reembolso { background: #fdf0e3; color: #9a4b00; }
 .descripcion {
   background: transparent; color: var(--tinta); border: 1px dashed transparent;
   font-family: Consolas, "Cascadia Mono", monospace; font-size: 15px; font-weight: 600;

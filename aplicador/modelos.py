@@ -36,6 +36,7 @@ class Linea:
     tipo_tr: str = ""
     nombre: str = ""
     falta_cuenta: bool = False
+    falta_empresa: bool = False
     monto_manual: bool = False  # el monto lo pone el usuario (dif. de cambio)
     nota: str = ""
 

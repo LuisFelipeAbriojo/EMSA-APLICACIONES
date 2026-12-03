@@ -14,6 +14,7 @@ RE_BCR = re.compile(r"^(BCR\b|TRANS?F\w*\.?\s*(A|DE)?\s*\d{3}\b)")
 RE_BANCO_BCR = re.compile(r"\b(?:DEL?|AL|A)\s+([A-Z]+)")
 RE_CAMBIO = re.compile(r"\b(CAMBIO|VENTA|COMPRA)\s+(DE\s+)?D[OÓ]LARES")
 RE_TC = re.compile(r"\bTC\s*([\d.]+\d)")
+RE_REEMBOLSO = re.compile(r"\bREEMBOL\w*\s+(DE\s+)?CAJA")
 
 TOLERANCIA_COMISION = 100.0  # diferencia máxima salida - entrada en un BCR
 TOLERANCIA_TC = 0.01  # 1 % entre el TC del concepto y el implícito
@@ -27,6 +28,8 @@ def tipo_de(concepto: str) -> str | None:
         return "OVERNIGHT"
     if RE_CAMBIO.search(texto):
         return "CAMBIO"
+    if RE_REEMBOLSO.search(texto):
+        return "REEMBOLSO"
     if RE_BCR.search(texto):
         return "BCR"
     return None
@@ -37,6 +40,7 @@ class _Contexto:
         self.cfg = cfg
         self.emp = cfg["empresas"][empresa]
         self.hojas = self.emp["hojas"]
+        self.empresa_ax = self.emp.get("codigo_ax") or "¿código AX?"
         self.contables = {**cfg["cuentas_contables"],
                           **self.emp.get("cuentas_contables", {})}
         self.iniciales = cfg["iniciales"]
@@ -65,7 +69,8 @@ class _Contexto:
         cuenta = self.hojas[m.hoja].get("cuenta")
         return Linea(
             fecha=fmt.fecha_linea(m.fecha),
-            empresa=self.emp["codigo_ax"],
+            empresa=self.empresa_ax,
+            falta_empresa=not self.emp.get("codigo_ax"),
             tipo_cuenta="Banco",
             cuenta=cuenta or f"¿{m.hoja}?",
             nombre=f"{self.banco(m)} {self.moneda(m)}",
@@ -81,7 +86,8 @@ class _Contexto:
         cuenta = self.contables.get(clave)
         return Linea(
             fecha=fmt.fecha_linea(m.fecha),
-            empresa=self.emp["codigo_ax"],
+            empresa=self.empresa_ax,
+            falta_empresa=not self.emp.get("codigo_ax"),
             tipo_cuenta="Contabilidad",
             cuenta=cuenta or f"¿{clave}?",
             nombre=nombre,
@@ -160,9 +166,11 @@ def _banco_mencionado(concepto: str) -> str | None:
     return encontrado.group(1) if encontrado else None
 
 
-def _bcr(ctx: _Contexto, m: Movimiento) -> Asiento:
-    avisos = []
-    mencionado = _banco_mencionado(m.concepto)
+def _traspaso(ctx: _Contexto, m: Movimiento, tipo: str):
+    """Busca la otra cuenta de un traspaso entre cuentas propias (mismo día,
+    misma moneda, sentido contrario, la salida igual o algo mayor por la
+    comisión). Devuelve (salida, entrada); la que no se encuentre es None."""
+    mencionado = _banco_mencionado(m.concepto) if tipo == "BCR" else None
 
     def puntaje(c: Movimiento):
         salida, entrada = (m, c) if not m.es_entrada else (c, m)
@@ -177,20 +185,28 @@ def _bcr(ctx: _Contexto, m: Movimiento) -> Asiento:
         if (c.hoja == m.hoja or c.fecha != m.fecha or not ctx.libre(c)
                 or c.es_entrada == m.es_entrada
                 or ctx.moneda(c) != ctx.moneda(m)
-                or tipo_de(c.concepto) != "BCR"):
+                or tipo_de(c.concepto) != tipo):
             continue
         p = puntaje(c)
         if p is not None:
             candidatos.append((p, c))
     par = min(candidatos, key=lambda x: x[0])[1] if candidatos else None
-
-    moneda = ctx.moneda(m)
     if par is None:
-        avisos.append("No encontré la otra cuenta de este BCR (mismo día, misma "
-                      "moneda, mismo monto). Completa la línea que falta.")
-        salida, entrada = (None, m) if m.es_entrada else (m, None)
-    else:
-        salida, entrada = (par, m) if m.es_entrada else (m, par)
+        return (None, m) if m.es_entrada else (m, None)
+    return (par, m) if m.es_entrada else (m, par)
+
+
+AVISO_SIN_PAR = ("No encontré la otra cuenta (mismo día, misma moneda, mismo "
+                 "monto). Completa la línea que falta.")
+
+
+def _bcr(ctx: _Contexto, m: Movimiento) -> Asiento:
+    avisos = []
+    mencionado = _banco_mencionado(m.concepto)
+    salida, entrada = _traspaso(ctx, m, "BCR")
+    if salida is None or entrada is None:
+        avisos.append(AVISO_SIN_PAR)
+    moneda = ctx.moneda(m)
 
     banco_sal = ctx.banco(salida) if salida else (mencionado or "?")
     banco_ent = ctx.banco(entrada) if entrada else (mencionado or "?")
@@ -211,6 +227,23 @@ def _bcr(ctx: _Contexto, m: Movimiento) -> Asiento:
         lineas.append(ctx.linea_banco(entrada, desc, entrada.debe, entrada=True))
     ctx.usar(salida, entrada)
     return Asiento("BCR", desc, lineas, _origen(salida, entrada), avisos)
+
+
+# --------------------------------------------------------------- REEMBOLSO
+def _reembolso(ctx: _Contexto, m: Movimiento) -> Asiento:
+    """Reembolso de caja (T1): de la cuenta BCP a la cuenta BCP caja."""
+    salida, entrada = _traspaso(ctx, m, "REEMBOLSO")
+    avisos = [] if salida and entrada else [AVISO_SIN_PAR]
+    desc = ctx.descripcion(m, "REEMBOL CAJA")
+    lineas = []
+    if entrada:
+        lineas.append(ctx.linea_banco(entrada, desc, entrada.debe, entrada=True))
+    if salida:
+        lineas.append(ctx.linea_banco(salida, desc, salida.haber, entrada=False))
+    if salida and entrada and round(salida.haber - entrada.debe, 2) > 0:
+        avisos.append("Lo que sale no es igual a lo que entra: revisa los montos.")
+    ctx.usar(salida, entrada)
+    return Asiento("REEMBOLSO CAJA", desc, lineas, _origen(entrada, salida), avisos)
 
 
 # ------------------------------------------------------------------ CAMBIO
@@ -267,7 +300,8 @@ def _cambio(ctx: _Contexto, m: Movimiento) -> Asiento:
 
 
 # --------------------------------------------------------------- principal
-ARMADORES = {"OVERNIGHT": _overnight, "BCR": _bcr, "CAMBIO": _cambio}
+ARMADORES = {"OVERNIGHT": _overnight, "BCR": _bcr, "CAMBIO": _cambio,
+             "REEMBOLSO": _reembolso}
 
 
 def rango_mes(anio: int, mes: int) -> tuple[date, date]:
@@ -307,7 +341,7 @@ def procesar(por_hoja: dict[str, list[Movimiento]], cfg: dict, empresa: str,
 
     return {
         "empresa": empresa,
-        "codigo_ax": ctx.emp["codigo_ax"],
+        "codigo_ax": ctx.empresa_ax,
         "prefijo_lote": ctx.emp.get("prefijo_lote", ""),
         "orden_hojas": list(por_hoja),
         "periodo": f"{mes:02d}/{anio}",
