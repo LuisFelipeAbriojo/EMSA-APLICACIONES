@@ -259,6 +259,14 @@ def _tc(concepto: str) -> str | None:
     return encontrado.group(1) if encontrado else None
 
 
+RE_NOTA = re.compile(r"\(([^)]*)\)")
+
+
+def _notas(concepto: str) -> set[str]:
+    """Lo que va entre paréntesis, p. ej. "(ERROR DEL BANCO)"."""
+    return {" ".join(n.upper().split()) for n in RE_NOTA.findall(concepto)}
+
+
 def _cambio(ctx: _Contexto, m: Movimiento) -> Asiento:
     avisos = []
     tc_txt = _tc(m.concepto)
@@ -274,8 +282,11 @@ def _cambio(ctx: _Contexto, m: Movimiento) -> Asiento:
         tc = float(tc_txt or _tc(c.concepto) or implicito)
         error = abs(implicito - tc) / tc
         if error <= TOLERANCIA_TC:
-            candidatos.append((error, c.fila, c))
-    par = min(candidatos, key=lambda x: x[:2])[2] if candidatos else None
+            # Las filas con la misma nota van juntas: una operación errada del
+            # banco y su reverso no se mezclan con el cambio correcto.
+            notas_distintas = _notas(m.concepto) != _notas(c.concepto)
+            candidatos.append((notas_distintas, error, c.fila, c))
+    par = min(candidatos, key=lambda x: x[:3])[3] if candidatos else None
 
     if ctx.moneda(m) == "USD":
         usd, pen = m, par

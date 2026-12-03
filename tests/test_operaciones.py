@@ -24,6 +24,7 @@ CFG = {
                 "BCP$": {"banco": "BCP", "moneda": "USD", "cuenta": "BCPUSDONE"},
                 "BCP S": {"banco": "BCP", "moneda": "PEN", "cuenta": "BCPSOLONE"},
                 "BBVA$": {"banco": "BBVA", "moneda": "USD", "cuenta": "BBVAUSDONE"},
+                "BBVA S": {"banco": "BBVA", "moneda": "PEN", "cuenta": "BBVASOLONE"},
                 "IBK S": {"banco": "IBK", "moneda": "PEN", "cuenta": None},
                 "IBK$": {"banco": "IBK", "moneda": "USD", "cuenta": "IBKUSDONE"},
             },
@@ -142,6 +143,24 @@ class Asientos(unittest.TestCase):
         self.assertTrue(dif["monto_manual"])
         self.assertEqual((pen["cuenta"], pen["debito"], pen["tipo_tr"]), ("BCPSOLONE", 119000, "001"))
         self.assertEqual((usd["cuenta"], usd["credito"], usd["tipo_tr"]), ("BCPUSDONE", 35000, "003"))
+
+    def test_cambio_errado_y_su_reverso_no_se_mezclan_con_el_correcto(self):
+        # El banco depositó los soles en BBVA S (error), lo revirtió y luego
+        # hizo el cambio bien hacia BCP S.
+        e = "CAMBIO DOLARES AL BCP TC 3.4725 (ERROR DEL BANCO)"
+        r = correr([
+            mov("BCP S", 50, 1, "CAMBIO DOLARES DEL BBVA TC 3.4725", debe=20835),
+            mov("BBVA$", 688, 1, e, haber=6000),
+            mov("BBVA$", 689, 1, e, debe=6000),
+            mov("BBVA$", 690, 1, "CAMBIO DOLARES AL BCP TC 3.4725", haber=6000),
+            mov("BBVA S", 648, 1, e, debe=20835),
+            mov("BBVA S", 649, 1, e, haber=20835),
+        ])
+        pares = sorted(sorted((o["hoja"], o["fila"]) for o in a["origen"])
+                       for a in r["asientos"])
+        self.assertEqual(pares, [[("BBVA S", 648), ("BBVA$", 688)],
+                                 [("BBVA S", 649), ("BBVA$", 689)],
+                                 [("BBVA$", 690), ("BCP S", 50)]])
 
     def test_reembolso_caja(self):
         r = correr([
