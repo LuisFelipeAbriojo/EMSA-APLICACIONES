@@ -1,0 +1,143 @@
+"""Pruebas con datos inventados (nunca subir Excel reales al repo).
+
+Ejecutar:  python -m unittest discover tests
+"""
+
+import unittest
+from datetime import date
+
+from aplicador import formato as fmt
+from aplicador.modelos import Movimiento
+from aplicador.operaciones import procesar, tipo_de
+
+CFG = {
+    "iniciales": "LA",
+    "color_azul": "FFA4C2F4",
+    "cuentas_contables": {
+        "overnight": "10510003", "intereses": "77210001", "comision": "95391007",
+        "ganancia_cambio": "77610001", "perdida_cambio": "67610001",
+    },
+    "empresas": {
+        "ONE": {
+            "codigo_ax": "osac",
+            "hojas": {
+                "BCP$": {"banco": "BCP", "moneda": "USD", "cuenta": "BCPUSDONE"},
+                "BCP S": {"banco": "BCP", "moneda": "PEN", "cuenta": "BCPSOLONE"},
+                "BBVA$": {"banco": "BBVA", "moneda": "USD", "cuenta": "BBVAUSDONE"},
+                "IBK S": {"banco": "IBK", "moneda": "PEN", "cuenta": None},
+            },
+        }
+    },
+}
+
+
+def mov(hoja, fila, dia, concepto, debe=0.0, haber=0.0, azul=True, codigo=None, mes=12):
+    return Movimiento(hoja, fila, date(2026, mes, dia), concepto, debe, haber,
+                      codigo, azul)
+
+
+def correr(movs):
+    por_hoja = {}
+    for m in movs:
+        por_hoja.setdefault(m.hoja, []).append(m)
+    return procesar(por_hoja, CFG, "ONE", 2026, 12)
+
+
+class Formato(unittest.TestCase):
+    def test_montos(self):
+        self.assertEqual(fmt.monto_corto(74000, "USD"), "$74K")
+        self.assertEqual(fmt.monto_corto(73001.71, "USD"), "$73K")
+        self.assertEqual(fmt.monto_corto(12420.41, "PEN"), "S/12K")
+        self.assertEqual(fmt.monto_corto(1_000_000, "PEN"), "S/1M")
+        self.assertEqual(fmt.monto_corto(1_250_000, "PEN"), "S/1.25M")
+        self.assertEqual(fmt.monto_corto(999_600, "PEN"), "S/1M")
+
+    def test_tasa_y_fecha(self):
+        self.assertEqual(fmt.tasa("4.10"), "4.1")
+        self.assertEqual(fmt.tasa("2.98"), "2.98")
+        self.assertEqual(fmt.fecha_corta(date(2026, 11, 30)), "301126")
+
+    def test_tipos(self):
+        self.assertEqual(tipo_de("OVENRNIGHT DEL 1 AL 2 TASA 2.98% PLAZO 1D"), "OVERNIGHT")
+        self.assertEqual(tipo_de("BCR DEL BBVA"), "BCR")
+        self.assertEqual(tipo_de("TRANSF. A 098"), "BCR")
+        self.assertEqual(tipo_de("CAMBIO DOLARES CON ICP TC 3.4680"), "CAMBIO")
+        self.assertIsNone(tipo_de("COMPRA RSAC BVP245"))
+        self.assertIsNone(tipo_de("REEMBOLSO CAJA"))
+
+
+class Asientos(unittest.TestCase):
+    def test_bcr_sin_comision_empareja_aunque_la_otra_no_este_pintada(self):
+        r = correr([
+            mov("BCP$", 10, 1, "BCR DEL BBVA", debe=80000),
+            mov("BBVA$", 20, 1, "BCR AL BCP", haber=80000, azul=False),
+            mov("BBVA$", 21, 1, "COMISION BCR", haber=7.58, azul=False),
+        ])
+        a, = r["asientos"]
+        self.assertEqual(a["descripcion"], "011226 LA BCR DEL BBVA AL BCP $80K")
+        cuentas = [(l["cuenta"], l["debito"], l["credito"], l["tipo_tr"]) for l in a["lineas"]]
+        self.assertEqual(cuentas, [("BBVAUSDONE", None, 80000, "003"),
+                                   ("BCPUSDONE", 80000, None, "001")])
+
+    def test_bcr_con_comision(self):
+        r = correr([
+            mov("BCP S", 10, 15, "BCR DEL IBK", debe=12000),
+            mov("IBK S", 5, 15, "BCR AL BCP", haber=12005.30),
+        ])
+        a, = r["asientos"]
+        self.assertEqual(a["descripcion"], "151226 LA BCR DEL IBK AL BCP S/12K")
+        com, sal, ent = a["lineas"]
+        self.assertEqual((com["cuenta"], com["debito"]), ("95391007", 5.3))
+        self.assertTrue(sal["falta_cuenta"])
+        self.assertEqual((sal["credito"], ent["debito"]), (12005.30, 12000))
+
+    def test_overnight_cargo_y_abono(self):
+        r = correr([
+            mov("BCP S", 1, 1, "OVERNIGHT DEL 1 AL 2 TASA 4.10% PLAZO 1D", haber=350000),
+            mov("BCP S", 2, 2, "OVERNIGHT DEL 1 AL 2 TASA 4.10% PLAZO 1D", debe=350039.07),
+        ])
+        cargo, abono = r["asientos"]
+        self.assertEqual(cargo["descripcion"], "011226 LA CARGO OVERNIGHT 4.1% S/350K")
+        self.assertEqual([(l["cuenta"], l["debito"], l["credito"]) for l in cargo["lineas"]],
+                         [("10510003", 350000, None), ("BCPSOLONE", None, 350000)])
+        self.assertEqual(abono["descripcion"], "021226 LA ABONO OVERNIGHT 4.1% S/350K")
+        self.assertEqual([(l["cuenta"], l["debito"], l["credito"]) for l in abono["lineas"]],
+                         [("77210001", None, 39.07), ("10510003", None, 350000),
+                          ("BCPSOLONE", 350039.07, None)])
+
+    def test_abono_usa_cargo_del_mes_anterior_ya_aplicado(self):
+        r = correr([
+            mov("BCP S", 1, 30, "OVERNIGHT DEL 30 AL 1 TASA 4.15% PLAZO 1D",
+                haber=700000, codigo="OSAC-1", mes=11),
+            mov("BCP S", 2, 1, "OVERNIGHT DEL 30 AL 1 TASA 4.15% PLAZO 1D", debe=700079.07),
+        ])
+        a, = r["asientos"]
+        self.assertEqual(a["lineas"][0]["credito"], 79.07)
+        self.assertFalse(a["avisos"])
+
+    def test_cambio_moneda(self):
+        r = correr([
+            mov("BCP$", 1, 12, "CAMBIO DOLARES CON ECNA TC 3.4000", haber=35000),
+            mov("BCP S", 2, 12, "CAMBIO DOLARES CON ECNA TC 3.4000", debe=119000),
+        ])
+        a, = r["asientos"]
+        self.assertEqual(a["descripcion"], "121226 LA CAMBIO MONEDA TC 3.4000 $35K")
+        dif, pen, usd = a["lineas"]
+        self.assertTrue(dif["monto_manual"])
+        self.assertEqual((pen["cuenta"], pen["debito"], pen["tipo_tr"]), ("BCPSOLONE", 119000, "001"))
+        self.assertEqual((usd["cuenta"], usd["credito"], usd["tipo_tr"]), ("BCPUSDONE", 35000, "003"))
+
+    def test_filtros(self):
+        r = correr([
+            mov("BCP$", 1, 2, "BCR DEL BBVA", debe=5000, codigo="OSAC-9"),  # ya aplicada
+            mov("BCP$", 2, 2, "BCR DEL BBVA", debe=6000, azul=False),  # no es mía
+            mov("BCP$", 3, 28, "BCR DEL BBVA", debe=7000, mes=11),  # mes anterior
+            mov("BCP$", 4, 3, "REEMBOLSO CAJA", haber=100),  # no reconocida
+        ])
+        self.assertEqual(r["asientos"], [])
+        self.assertEqual([o["fila"] for o in r["no_reconocidas"]], [4])
+        self.assertEqual(r["aplicadas"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

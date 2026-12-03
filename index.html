@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Aplicaciones AX</title>
+  <link rel="stylesheet" href="web/estilos.css">
+</head>
+<body>
+  <header class="barra">
+    <h1>Aplicaciones AX</h1>
+    <p class="sub">Genera las líneas de asiento de las operaciones marcadas en azul. El Excel se procesa en tu navegador y no se sube a ningún lado.</p>
+  </header>
+
+  <main>
+    <section class="panel">
+      <label class="campo">
+        <span>Excel de la empresa</span>
+        <input type="file" id="archivo" accept=".xlsx">
+      </label>
+      <label class="campo">
+        <span>Empresa</span>
+        <select id="empresa"></select>
+      </label>
+      <label class="campo">
+        <span>Mes</span>
+        <input type="month" id="mes">
+      </label>
+      <button id="procesar" disabled>Cargando…</button>
+    </section>
+
+    <p id="estado" class="estado">Preparando Python en el navegador (solo la primera vez tarda unos segundos)…</p>
+
+    <section id="resumen" class="resumen" hidden></section>
+    <section id="asientos"></section>
+    <section id="no-reconocidas" hidden></section>
+  </main>
+
+  <div id="aviso-copia" class="aviso-copia" hidden>Copiado</div>
+
+  <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
+  <script src="web/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+# Nunca subir los Excel de los bancos: tienen datos y claves reales.
+*.xlsx
+*.xlsm
+*.xls
+*.zip
+datos/
+
+__pycache__/
+*.pyc
+.claude/settings.local.json

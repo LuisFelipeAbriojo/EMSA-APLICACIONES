@@ -1,0 +1,23 @@
+{
+  "iniciales": "LA",
+  "color_azul": "FFA4C2F4",
+  "cuentas_contables": {
+    "overnight": "10510003",
+    "intereses": "77210001",
+    "comision": "95391007",
+    "ganancia_cambio": "77610001",
+    "perdida_cambio": "67610001"
+  },
+  "empresas": {
+    "ONE": {
+      "codigo_ax": "osac",
+      "prefijo_lote": "OSAC-",
+      "hojas": {
+        "BCP$":   { "banco": "BCP",  "moneda": "USD", "cuenta": "BCPUSDONE" },
+        "BCP S":  { "banco": "BCP",  "moneda": "PEN", "cuenta": "BCPSOLONE" },
+        "BBVA$":  { "banco": "BBVA", "moneda": "USD", "cuenta": "BBVAUSDONE" },
+        "BBVA S": { "banco": "BBVA", "moneda": "PEN", "cuenta": null }
+      }
+    }
+  }
+}
