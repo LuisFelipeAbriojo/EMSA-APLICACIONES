@@ -90,13 +90,14 @@ def leer_libro(fuente, cfg_empresa: dict, color_azul: str,
     """
     libro = Libro(fuente)
     try:
-        por_hoja, faltantes = {}, []
-        for nombre, cfg_hoja in cfg_empresa["hojas"].items():
-            if nombre not in libro.hojas:
-                faltantes.append(nombre)
-                continue
-            por_hoja[nombre] = leer_hoja(
-                libro, nombre, color_azul, desde, cfg_hoja.get("col_codigo"))
+        configuradas = cfg_empresa["hojas"]
+        faltantes = [h for h in configuradas if h not in libro.hojas]
+        por_hoja = {}  # en el mismo orden que las pestañas del Excel
+        for nombre in libro.hojas:
+            if nombre in configuradas:
+                por_hoja[nombre] = leer_hoja(
+                    libro, nombre, color_azul, desde,
+                    configuradas[nombre].get("col_codigo"))
         return por_hoja, faltantes
     finally:
         libro.close()

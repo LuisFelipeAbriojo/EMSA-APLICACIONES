@@ -127,6 +127,17 @@ class Asientos(unittest.TestCase):
         self.assertEqual((pen["cuenta"], pen["debito"], pen["tipo_tr"]), ("BCPSOLONE", 119000, "001"))
         self.assertEqual((usd["cuenta"], usd["credito"], usd["tipo_tr"]), ("BCPUSDONE", 35000, "003"))
 
+    def test_orden_por_hoja_y_fila(self):
+        # El orden de las hojas es el del Excel (orden de inserción), no la fecha.
+        r = correr([
+            mov("BCP$", 10, 3, "OVERNIGHT DEL 3 AL 4 TASA 3% PLAZO 1D", haber=1000),
+            mov("BCP$", 11, 5, "BCR DEL BBVA", debe=2000),
+            mov("BCP S", 5, 1, "OVERNIGHT DEL 1 AL 2 TASA 4% PLAZO 1D", haber=3000),
+            mov("BBVA$", 1, 5, "BCR AL BCP", haber=2000),
+        ])
+        self.assertEqual([a["descripcion"][:6] + a["tipo"] for a in r["asientos"]],
+                         ["031226CARGO OVERNIGHT", "051226BCR", "011226CARGO OVERNIGHT"])
+
     def test_filtros(self):
         r = correr([
             mov("BCP$", 1, 2, "BCR DEL BBVA", debe=5000, codigo="OSAC-9"),  # ya aplicada

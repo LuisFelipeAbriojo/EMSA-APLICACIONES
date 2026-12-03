@@ -280,10 +280,13 @@ def procesar(por_hoja: dict[str, list[Movimiento]], cfg: dict, empresa: str,
     ctx = _Contexto(por_hoja, cfg, empresa)
     inicio, fin = rango_mes(anio, mes)
 
+    # Mismo orden que el Excel: pestaña por pestaña y de arriba hacia abajo.
+    # Un BCR o un cambio aparece donde está su primera fila pendiente.
+    orden_hojas = {h: i for i, h in enumerate(por_hoja)}
     pendientes = sorted(
         (m for m in ctx.todos
          if m.azul and not m.codigo and inicio <= m.fecha <= fin),
-        key=lambda m: (m.fecha, list(ctx.hojas).index(m.hoja), m.fila))
+        key=lambda m: (orden_hojas[m.hoja], m.fila))
     aplicadas = sum(1 for m in ctx.todos
                     if m.azul and m.codigo and inicio <= m.fecha <= fin)
 
