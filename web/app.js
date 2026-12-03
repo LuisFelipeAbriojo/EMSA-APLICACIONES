@@ -175,7 +175,7 @@ function guardarAplicado(clave, si) {
 }
 
 // ---------------------------------------------------------------- render
-const COLUMNAS = ["Fecha", "Empresa", "Tipo de cuenta", "Cuenta", "Descripción", "Débito", "Crédito", "Tipo tr."];
+const COLUMNAS = ["Fecha", "Tipo de cuenta", "Cuenta", "Descripción", "Débito", "Crédito", "Tipo tr."];
 
 function tablaLineas(asiento) {
   const tabla = el("table", "lineas");
@@ -190,10 +190,6 @@ function tablaLineas(asiento) {
     const credito = ln.credito == null ? "" : ln.credito.toFixed(2);
 
     fila.appendChild(celdaCopiable(ln.fecha, ln.fecha));
-    const empresaTd = celdaCopiable(ln.empresa, ln.falta_empresa ? "" : ln.empresa,
-      ln.falta_empresa ? "falta" : "");
-    if (ln.falta_empresa) empresaTd.title = "Falta el código AX de la empresa en config/empresas.json";
-    fila.appendChild(empresaTd);
     fila.appendChild(celdaCopiable(ln.tipo_cuenta, ln.tipo_cuenta));
     const cuenta = celdaCopiable(ln.cuenta, ln.falta_cuenta ? "" : ln.cuenta,
       ln.falta_cuenta ? "falta" : "");
@@ -210,7 +206,7 @@ function tablaLineas(asiento) {
     }
     fila.appendChild(celdaCopiable(ln.tipo_tr, ln.tipo_tr));
 
-    const tsv = [ln.fecha, ln.empresa, ln.tipo_cuenta, ln.falta_cuenta ? "" : ln.cuenta,
+    const tsv = [ln.fecha, ln.tipo_cuenta, ln.falta_cuenta ? "" : ln.cuenta,
       ln.descripcion, debito, credito, ln.tipo_tr].join("\t");
     const accion = el("td", "accion");
     const boton = el("button", "mini", "fila");
@@ -302,7 +298,7 @@ function actualizarResumen(resultado) {
     return caja;
   };
   resumen.append(
-    dato(`${resultado.empresa}`, `${resultado.codigo_ax} · ${resultado.periodo}`),
+    dato(`${resultado.empresa}`, resultado.periodo),
     dato(`${total}`, "asientos por aplicar"),
     dato(`${hechos}/${total}`, "marcados como aplicados"),
     dato(`${resultado.no_reconocidas.length}`, "filas no reconocidas"),
