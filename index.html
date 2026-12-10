@@ -12,7 +12,11 @@
       document.documentElement.dataset.tema = t;
     })();
   </script>
-  <link rel="stylesheet" href="web/estilos.css">
+  <script>
+    // Siempre la última versión de estilos y script (evita mezclar versiones en caché).
+    window.VERSION = Date.now();
+    document.write('<link rel="stylesheet" href="web/estilos.css?v=' + VERSION + '">');
+  </script>
 </head>
 <body>
   <header class="barra">
@@ -75,6 +79,6 @@
   <div id="aviso-copia" class="aviso-copia" hidden>Copiado</div>
 
   <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
-  <script src="web/app.js"></script>
+  <script>document.write('<script src="web/app.js?v=' + VERSION + '"><\/script>');</script>
 </body>
 </html>

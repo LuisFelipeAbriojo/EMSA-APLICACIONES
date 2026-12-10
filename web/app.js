@@ -7,6 +7,17 @@ const ARCHIVOS_PY = [
 const RUTA_TMP = "/tmp/libro.xlsx";
 
 const $ = (id) => document.getElementById(id);
+
+// Si el navegador mezcló una página vieja (en caché) con este script, falta
+// lo nuevo: se recarga una vez con otra URL para traer la página al día.
+if (!$("vista-registro") || !$("tema")) {
+  const url = new URL(location.href);
+  if (!url.searchParams.has("recarga")) {
+    url.searchParams.set("recarga", Date.now());
+    location.replace(url);
+  }
+  throw new Error("Página desactualizada: recarga con Ctrl+F5.");
+}
 let pyodide = null;
 let config = null;
 
