@@ -242,5 +242,23 @@ class Asientos(unittest.TestCase):
         self.assertEqual(r["aplicadas"], 1)
 
 
+class ExcelRegistro(unittest.TestCase):
+    def test_registro_xlsx_se_lee_de_vuelta(self):
+        import io
+        from aplicador.xlsx import Libro
+        from aplicador.xlsx_escritor import registro_xlsx
+        fila = {"desde": "30/11/2026", "hasta": "01/12/2026", "mes": "DICIEMBRE",
+                "empresa": "ONE", "banco": "BCP", "moneda": "PEN", "capital": 700000.0,
+                "tasa": "4.15%", "dias": 1, "interes": 80.69}
+        libro = Libro(io.BytesIO(registro_xlsx([fila])))
+        filas = dict(libro.filas(libro.hojas[0]))
+        valores = {c: v for c, (v, _) in filas[2].items()}
+        self.assertEqual(filas[1][1][0], "DESDE")  # empieza en la columna B
+        self.assertEqual(valores[1], 46356.0)  # 30/11/2026 como fecha de Excel
+        self.assertEqual((valores[3], valores[6], valores[8], valores[10]),
+                         ("DICIEMBRE", 700000.0, 0.0415, 80.69))
+        self.assertNotIn(7, valores)  # DÓLARES vacío en un overnight en soles
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -23,7 +23,13 @@
     <button type="button" id="tema" class="tema" title="Cambiar entre modo claro y oscuro"></button>
   </header>
 
+  <nav class="pestanas">
+    <button type="button" class="pestana activa" data-vista="asientos">Asientos</button>
+    <button type="button" class="pestana" data-vista="registro">Registro de overnights</button>
+  </nav>
+
   <main>
+   <div id="vista-asientos" class="vista">
     <section class="panel">
       <label class="campo">
         <span>Excel de la empresa</span>
@@ -45,8 +51,25 @@
     <section id="resumen" class="resumen" hidden></section>
     <section id="asientos"></section>
     <section id="codigos" hidden></section>
-    <section id="registro" hidden></section>
     <section id="no-reconocidas" hidden></section>
+   </div>
+
+   <div id="vista-registro" class="vista" hidden>
+    <section class="panel">
+      <label class="campo">
+        <span>Excel de las empresas (puedes elegir varios a la vez)</span>
+        <input type="file" id="reg-archivos" accept=".xlsx" multiple>
+      </label>
+      <label class="campo">
+        <span>Mes</span>
+        <input type="month" id="reg-mes">
+      </label>
+      <button id="reg-procesar" disabled>Cargando…</button>
+    </section>
+    <p id="reg-estado" class="estado">La empresa se reconoce por el nombre del archivo (p. ej. "ICP NOV 2026.xlsx"). Lo que cargues aquí o en Asientos queda guardado en este navegador.</p>
+    <section id="reg-empresas" class="empresas-reg"></section>
+    <section id="registro" hidden></section>
+   </div>
   </main>
 
   <div id="aviso-copia" class="aviso-copia" hidden>Copiado</div>

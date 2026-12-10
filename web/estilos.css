@@ -34,7 +34,6 @@ body { margin: 0; }
 
 .barra {
   background: var(--papel);
-  border-bottom: 3px solid var(--azul);
   padding: 18px 28px 14px;
 }
 .barra h1 { margin: 0; font-size: 22px; }
@@ -151,6 +150,31 @@ button.mini {
 }
 #registro h2 { font-size: 17px; margin: 0; }
 #registro tr.hecho td { color: var(--suave); }
+#registro tr.nueva-empresa td { border-top: 2px solid var(--linea); }
+#registro .titulo-codigos button:not(.mini) { padding: 6px 14px; font-size: 13.5px; }
+
+.pestanas {
+  display: flex; gap: 4px; padding: 0 28px; background: var(--papel);
+  border-bottom: 1px solid var(--linea);
+}
+.pestana {
+  background: transparent; color: var(--suave); border: none; border-radius: 0;
+  border-bottom: 3px solid transparent; padding: 10px 16px; font-weight: 600;
+}
+.pestana:hover { color: var(--tinta); }
+.pestana.activa { color: var(--azul-osc); border-bottom-color: var(--azul-osc); }
+:root[data-tema="oscuro"] .pestana { color: var(--suave); }
+:root[data-tema="oscuro"] .pestana.activa { color: var(--azul-osc); }
+
+.empresas-reg { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 6px; }
+.empresa-reg {
+  display: flex; align-items: center; gap: 8px; font-size: 13px;
+  background: var(--papel); border: 1px dashed var(--linea); border-radius: var(--radio);
+  padding: 6px 10px; color: var(--suave);
+}
+.empresa-reg strong { color: var(--tinta); }
+.empresa-reg.cargada { border-style: solid; border-color: var(--verde); background: var(--verde-fondo); }
+.empresa-reg.cargada span { color: var(--verde); }
 #registro tr.hecho { opacity: .6; }
 .registro td, .registro th { padding: 5px 6px; }
 
@@ -190,7 +214,7 @@ button.mini {
   --sombra: rgba(0,0,0,.6);
   color-scheme: dark;
 }
-:root[data-tema="oscuro"] button:not(.mini):not(.descripcion):not(.tema) { color: #10141b; }
+:root[data-tema="oscuro"] button:not(.mini):not(.descripcion):not(.tema):not(.pestana) { color: #10141b; }
 
 .barra { display: flex; align-items: flex-start; gap: 16px; }
 .barra .titulos { flex: 1; }

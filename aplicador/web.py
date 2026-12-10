@@ -15,3 +15,9 @@ def procesar_archivo(ruta: str, cfg_json: str, empresa: str, anio: int,
     resultado = procesar(por_hoja, cfg, empresa, anio, mes)
     resultado["hojas_faltantes"] = faltantes
     return json.dumps(resultado, ensure_ascii=False)
+
+
+def registro_excel(filas_json: str) -> bytes:
+    """Registro de overnights (lista de filas) como archivo .xlsx."""
+    from .xlsx_escritor import registro_xlsx
+    return registro_xlsx(json.loads(filas_json))

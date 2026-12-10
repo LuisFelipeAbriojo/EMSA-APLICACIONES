@@ -2,7 +2,7 @@
 
 const ARCHIVOS_PY = [
   "__init__.py", "modelos.py", "formato.py", "xlsx.py",
-  "lector.py", "operaciones.py", "web.py",
+  "lector.py", "operaciones.py", "web.py", "xlsx_escritor.py",
 ];
 const RUTA_TMP = "/tmp/libro.xlsx";
 
@@ -22,6 +22,7 @@ function estado(texto, error = false) {
 async function iniciar() {
   const hoy = new Date();
   $("mes").value = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, "0")}`;
+  $("reg-mes").value = $("mes").value;
 
   config = await (await fetch("config/empresas.json", { cache: "no-store" })).json();
   for (const nombre of Object.keys(config.empresas)) {
@@ -40,18 +41,45 @@ async function iniciar() {
 
   $("procesar").disabled = false;
   $("procesar").textContent = "Generar asientos";
+  $("reg-procesar").disabled = false;
+  $("reg-procesar").textContent = "Agregar al registro";
+  mostrarRegistroMes();
   estado("Listo. Elige el Excel, la empresa y el mes.");
 }
 
 // Si el nombre del archivo empieza con el nombre de la empresa, la elige sola.
+function empresaDeArchivo(nombreArchivo) {
+  const nombre = nombreArchivo.toUpperCase();
+  return Object.keys(config.empresas)
+    .find((e) => nombre.startsWith(e.toUpperCase() + " ")) || null;
+}
 $("archivo").addEventListener("change", () => {
   const archivo = $("archivo").files[0];
   if (!archivo) return;
-  const nombre = archivo.name.toUpperCase();
-  const empresa = Object.keys(config.empresas)
-    .find((e) => nombre.startsWith(e.toUpperCase() + " "));
+  const empresa = empresaDeArchivo(archivo.name);
   if (empresa) $("empresa").value = empresa;
 });
+
+// ---------------------------------------------------------------- pestañas
+function irA(vista) {
+  document.querySelectorAll(".pestana").forEach((b) =>
+    b.classList.toggle("activa", b.dataset.vista === vista));
+  $("vista-asientos").hidden = vista !== "asientos";
+  $("vista-registro").hidden = vista !== "registro";
+  if (location.hash !== `#${vista}`) history.replaceState(null, "", `#${vista}`);
+  if (vista === "registro" && config) mostrarRegistroMes();
+}
+document.querySelectorAll(".pestana").forEach((b) =>
+  b.addEventListener("click", () => irA(b.dataset.vista)));
+irA(location.hash === "#registro" ? "registro" : "asientos");
+
+async function procesarExcel(archivo, empresa, anio, mes) {
+  pyodide.FS.writeFile(RUTA_TMP, new Uint8Array(await archivo.arrayBuffer()));
+  const procesar = pyodide.pyimport("aplicador.web").procesar_archivo;
+  const resultado = JSON.parse(procesar(RUTA_TMP, JSON.stringify(config), empresa, anio, mes));
+  guardarRegistro(resultado, archivo.name);
+  return resultado;
+}
 
 $("procesar").addEventListener("click", async () => {
   const archivo = $("archivo").files[0];
@@ -65,10 +93,7 @@ $("procesar").addEventListener("click", async () => {
 
   try {
     const inicio = performance.now();
-    pyodide.FS.writeFile(RUTA_TMP, new Uint8Array(await archivo.arrayBuffer()));
-    const procesar = pyodide.pyimport("aplicador.web").procesar_archivo;
-    const json = procesar(RUTA_TMP, JSON.stringify(config), empresa, anio, mes);
-    const resultado = JSON.parse(json);
+    const resultado = await procesarExcel(archivo, empresa, anio, mes);
     mostrar(resultado);
     const segundos = ((performance.now() - inicio) / 1000).toFixed(1);
     estado(`Procesado en ${segundos} s.`);
@@ -462,10 +487,14 @@ function mostrarCodigos(resultado) {
 }
 
 // --------------------------------------------------- registro de overnights
+// Pestaña aparte. El registro de cada empresa se guarda por mes en este
+// navegador cada vez que se procesa su Excel (aquí o en Asientos), y se
+// muestran todas juntas para copiar o descargar como Excel.
 // Formato de la hoja OVERNIGHT (columnas B a L). TOTAL INT. EN USD (M) se
-// muestra pero no se copia, para no pisar una fórmula.
+// muestra pero no se copia: en la hoja es una fórmula.
 const COLUMNAS_REGISTRO = ["DESDE", "HASTA", "MES", "Empresa", "BANCO", "SOLES", "DÓLARES",
   "TASA", "DÍAS", "I. SOLES", "I. DÓLARES"];
+const PREFIJO_REGMES = "regmes:";
 
 function valoresRegistro(f) {
   const soles = f.moneda === "PEN";
@@ -480,48 +509,138 @@ const claveRegistro = (empresa, f) => {
   const abono = f.origen[f.origen.length - 1];
   return `registrado:${empresa}:${abono.hoja}|${abono.fecha}|${Number(abono.monto).toFixed(2)}`;
 };
+const estaRegistrado = (f) => localStorage.getItem(claveRegistro(f.clave_empresa, f)) === "1";
 
-function mostrarRegistro(resultado) {
-  const filas = resultado.registro_overnight || [];
+function guardarRegistro(resultado, archivo) {
+  localStorage.setItem(`${PREFIJO_REGMES}${resultado.periodo}:${resultado.empresa}`, JSON.stringify({
+    archivo, cargado: new Date().toISOString(), filas: resultado.registro_overnight || [],
+  }));
+}
+
+function periodoRegistro() {
+  const [anio, mes] = $("reg-mes").value.split("-");
+  return `${mes}/${anio}`;
+}
+
+function registrosDelMes(periodo) {
+  const datos = {};
+  for (const empresa of Object.keys(config.empresas)) {
+    const crudo = localStorage.getItem(`${PREFIJO_REGMES}${periodo}:${empresa}`);
+    if (crudo) datos[empresa] = JSON.parse(crudo);
+  }
+  return datos;
+}
+
+// Orden de la hoja: empresa (orden de config.orden_registro), banco, fecha.
+function filasDelMes(periodo) {
+  const orden = config.orden_registro || [];
+  const pos = (nombre) => { const i = orden.indexOf(nombre); return i < 0 ? 99 : i; };
+  const fecha = (t) => (t ? t.split("/").reverse().join("") : "");
+  const filas = [];
+  for (const [empresa, dato] of Object.entries(registrosDelMes(periodo))) {
+    for (const f of dato.filas) filas.push({ ...f, clave_empresa: empresa });
+  }
+  return filas.sort((a, b) =>
+    pos(a.empresa) - pos(b.empresa) || a.empresa.localeCompare(b.empresa)
+    || a.banco.localeCompare(b.banco) || a.moneda.localeCompare(b.moneda)
+    || fecha(a.desde || a.hasta).localeCompare(fecha(b.desde || b.hasta))
+    || fecha(a.hasta).localeCompare(fecha(b.hasta)));
+}
+
+function descargarExcel(filas, periodo) {
+  const crear = pyodide.pyimport("aplicador.web").registro_excel;
+  const proxy = crear(JSON.stringify(filas));
+  const bytes = proxy.toJs();
+  proxy.destroy();
+  const blob = new Blob([bytes], {
+    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  });
+  const enlace = document.createElement("a");
+  enlace.href = URL.createObjectURL(blob);
+  enlace.download = `Overnights ${periodo.replace("/", "-")}.xlsx`;
+  enlace.click();
+  setTimeout(() => URL.revokeObjectURL(enlace.href), 2000);
+}
+
+function mostrarEmpresasRegistro(periodo) {
+  const datos = registrosDelMes(periodo);
+  const caja = $("reg-empresas");
+  caja.innerHTML = "";
+  for (const empresa of Object.keys(config.empresas)) {
+    const dato = datos[empresa];
+    const chip = el("div", `empresa-reg ${dato ? "cargada" : ""}`);
+    chip.appendChild(el("strong", "", empresa));
+    if (dato) {
+      const cuando = new Date(dato.cargado).toLocaleString("es-PE",
+        { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+      chip.appendChild(el("span", "", `${dato.filas.length} overnights · ${cuando}`));
+      chip.title = `Archivo: ${dato.archivo}`;
+      const quitar = el("button", "mini", "quitar");
+      quitar.title = "Quitar esta empresa del registro del mes";
+      quitar.addEventListener("click", () => {
+        localStorage.removeItem(`${PREFIJO_REGMES}${periodo}:${empresa}`);
+        mostrarRegistroMes();
+      });
+      chip.appendChild(quitar);
+    } else {
+      chip.appendChild(el("span", "", "falta cargar"));
+    }
+    caja.appendChild(chip);
+  }
+}
+
+function mostrarRegistroMes() {
+  if (!config) return;
+  const periodo = periodoRegistro();
+  mostrarEmpresasRegistro(periodo);
+  const filas = filasDelMes(periodo);
   const caja = $("registro");
   caja.innerHTML = "";
-  caja.hidden = !filas.length;
-  if (!filas.length) return;
-  const empresa = resultado.empresa;
-  const registrado = (f) => localStorage.getItem(claveRegistro(empresa, f)) === "1";
+  caja.hidden = false;
   const tsv = (lista) => lista.map((f) => valoresRegistro(f).join("\t")).join("\n");
 
   const titulo = el("div", "titulo-codigos");
-  titulo.appendChild(el("h2", "", `Registro de overnights · ${filas[0].mes}`));
-  const pendientes = filas.filter((f) => !registrado(f));
-  const copiarPend = el("button", "mini", `Copiar los ${pendientes.length} no registrados`);
-  copiarPend.disabled = !pendientes.length;
-  copiarPend.addEventListener("click", () => copiar(tsv(pendientes)));
-  const copiarTodo = el("button", "mini", `Copiar todos (${filas.length})`);
-  copiarTodo.addEventListener("click", () => copiar(tsv(filas)));
-  titulo.append(copiarPend, copiarTodo);
+  titulo.appendChild(el("h2", "", `Registro de overnights · ${periodo}`));
+  if (filas.length) {
+    const descargar = el("button", "", "⬇ Descargar Excel");
+    descargar.addEventListener("click", () => descargarExcel(filas, periodo));
+    const pendientes = filas.filter((f) => !estaRegistrado(f));
+    const copiarPend = el("button", "mini", `Copiar los ${pendientes.length} no registrados`);
+    copiarPend.disabled = !pendientes.length;
+    copiarPend.addEventListener("click", () => copiar(tsv(pendientes)));
+    const copiarTodo = el("button", "mini", `Copiar todos (${filas.length})`);
+    copiarTodo.addEventListener("click", () => copiar(tsv(filas)));
+    titulo.append(descargar, copiarPend, copiarTodo);
+  }
   caja.appendChild(titulo);
+  if (!filas.length) {
+    caja.appendChild(el("p", "vacio", "Aún no hay overnights guardados para este mes. Carga los Excel arriba."));
+    return;
+  }
   caja.appendChild(el("p", "sub",
-    "Una fila por overnight cuyo abono (HASTA) cae en el mes, ya aplicado o no. Pega en la " +
-    "hoja OVERNIGHT desde la columna DESDE; se copia hasta I. DÓLARES. Marca " +
-    "“Registrado” cuando ya lo pasaste."));
+    "Una fila por overnight cuyo abono (HASTA) cae en el mes, ya aplicado o no. El Excel " +
+    "descargado empieza en la columna B, como la hoja OVERNIGHT; al copiar se pega desde " +
+    "DESDE hasta I. DÓLARES. Marca “Registrado” cuando ya lo pasaste."));
 
   const tabla = el("table", "lineas registro");
   const cab = tabla.createTHead().insertRow();
   for (const c of ["✓", ...COLUMNAS_REGISTRO, "TOTAL INT. USD", ""]) cab.appendChild(el("th", "", c));
   const cuerpo = tabla.createTBody();
+  let anterior = null;
   for (const f of filas) {
     const tr = cuerpo.insertRow();
-    tr.classList.toggle("hecho", registrado(f));
+    if (anterior !== null && anterior !== f.empresa) tr.classList.add("nueva-empresa");
+    anterior = f.empresa;
+    tr.classList.toggle("hecho", estaRegistrado(f));
     const tdCheck = el("td");
     const check = el("input");
     check.type = "checkbox";
     check.title = "Registrado en la hoja OVERNIGHT";
-    check.checked = registrado(f);
+    check.checked = estaRegistrado(f);
     check.addEventListener("change", () => {
-      if (check.checked) localStorage.setItem(claveRegistro(empresa, f), "1");
-      else localStorage.removeItem(claveRegistro(empresa, f));
-      mostrarRegistro(resultado);
+      if (check.checked) localStorage.setItem(claveRegistro(f.clave_empresa, f), "1");
+      else localStorage.removeItem(claveRegistro(f.clave_empresa, f));
+      mostrarRegistroMes();
     });
     tdCheck.appendChild(check);
     tr.appendChild(tdCheck);
@@ -542,7 +661,7 @@ function mostrarRegistro(resultado) {
 
     if (f.avisos.length) {
       const nota = cuerpo.insertRow();
-      const td = el("td", "nota", "⚠ " + f.avisos.join(" · ") + "  (" +
+      const td = el("td", "nota", `⚠ ${f.clave_empresa}: ` + f.avisos.join(" · ") + "  (" +
         f.origen.map((o) => `${o.hoja} fila ${o.fila}`).join(", ") + ")");
       td.colSpan = COLUMNAS_REGISTRO.length + 3;
       nota.appendChild(td);
@@ -550,6 +669,42 @@ function mostrarRegistro(resultado) {
   }
   caja.appendChild(tabla);
 }
+
+function estadoRegistro(texto, error = false) {
+  $("reg-estado").textContent = texto;
+  $("reg-estado").classList.toggle("error", error);
+}
+
+$("reg-mes").addEventListener("change", mostrarRegistroMes);
+
+$("reg-procesar").addEventListener("click", async () => {
+  const archivos = [...$("reg-archivos").files];
+  if (!archivos.length) { estadoRegistro("Primero elige uno o varios Excel.", true); return; }
+  const [anio, mes] = $("reg-mes").value.split("-").map(Number);
+  $("reg-procesar").disabled = true;
+  const hechos = [], problemas = [];
+  try {
+    for (const archivo of archivos) {
+      const empresa = empresaDeArchivo(archivo.name);
+      if (!empresa) { problemas.push(`${archivo.name}: no reconocí la empresa por el nombre`); continue; }
+      estadoRegistro(`Leyendo ${archivo.name} (${empresa})…`);
+      await new Promise((r) => setTimeout(r, 30));
+      try {
+        const r = await procesarExcel(archivo, empresa, anio, mes);
+        hechos.push(`${empresa} (${r.registro_overnight.length})`);
+      } catch (err) {
+        console.error(err);
+        problemas.push(`${archivo.name}: ${err.message || err}`);
+      }
+      mostrarRegistroMes();
+    }
+  } finally {
+    $("reg-procesar").disabled = false;
+  }
+  const texto = [hechos.length ? `Guardado: ${hechos.join(", ")}.` : "",
+    problemas.length ? `Con problemas: ${problemas.join(" · ")}` : ""].filter(Boolean).join(" ");
+  estadoRegistro(texto, problemas.length > 0 && !hechos.length);
+});
 
 function mostrar(resultado) {
   reubicarCorregidas(resultado);
@@ -564,7 +719,6 @@ function mostrar(resultado) {
   }
   resultado.asientos.forEach((a, i) => cont.appendChild(tarjeta(resultado, a, i + 1)));
   mostrarCodigos(resultado);
-  mostrarRegistro(resultado);
 
   const nr = $("no-reconocidas");
   nr.innerHTML = "";

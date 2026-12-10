@@ -1,6 +1,9 @@
 {
   "iniciales": "LA",
   "color_azul": "FFA4C2F4",
+  "orden_registro": ["EUROMOTORS", "INTERNATIONAL", "SAN BARTOLOME", "EURO CAMIONES",
+                     "EUROSHOP", "ONE", "REVO MOTORS", "EUROLIFT", "EUROCONNECT",
+                     "T1", "TIRO ALTO"],
   "cuentas_contables": {
     "overnight": "10510003",
     "intereses": "77210001",
