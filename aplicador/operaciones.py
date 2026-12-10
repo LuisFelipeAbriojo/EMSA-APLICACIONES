@@ -426,6 +426,9 @@ def registro_overnights(ctx: _Contexto, inicio: date, fin: date) -> list[dict]:
             "interes": interes,
             "total_usd": interes if moneda == "USD" else None,
             "origen": _origen(*(x for x in (cargo, a) if x)),
+            # Código de lote AX en el Excel del banco (None = aún sin aplicar).
+            "cod_cargo": cargo.codigo if cargo else None,
+            "cod_abono": a.codigo,
             "avisos": avisos,
             "_orden": (orden.get(a.hoja, 99), cargo.fecha if cargo else a.fecha, a.fila),
         })

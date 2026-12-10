@@ -600,6 +600,101 @@ function mostrarEmpresasRegistro(periodo) {
   }
 }
 
+// ------------------------------------------- comparación con la hoja OVERNIGHT
+const PREFIJO_HOJA = "hojaovernight:";
+const mayus = (t) => String(t || "").trim().toUpperCase().replace(/\s+/g, " ");
+
+function normFecha(t) {
+  const m = String(t || "").trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);
+  if (!m) return "";
+  const anio = m[3].length === 2 ? `20${m[3]}` : m[3];
+  return `${m[1].padStart(2, "0")}/${m[2].padStart(2, "0")}/${anio}`;
+}
+
+function numero(t) {
+  const limpio = String(t || "").replace(/[^\d.\-]/g, "");
+  return limpio === "" || limpio === "-" ? null : Number(limpio);
+}
+
+// Filas pegadas de la hoja OVERNIGHT (B..L, con o sin la columna A).
+function parsearHoja(texto) {
+  const filas = [];
+  texto.split(/\r?\n/).forEach((linea, i) => {
+    let c = linea.split("\t");
+    if (!normFecha(c[0]) && !normFecha(c[1]) && normFecha(c[2])) c = c.slice(1); // venía con la columna A
+    if (!normFecha(c[0]) && normFecha(c[1])) c = c.slice(1);
+    const hasta = normFecha(c[1]);
+    if (!hasta) return; // encabezados o líneas vacías
+    const soles = numero(c[5]), dolares = numero(c[6]);
+    const moneda = soles ? "PEN" : "USD";
+    filas.push({
+      linea: i + 1, desde: normFecha(c[0]), hasta, mes: mayus(c[2]), empresa: mayus(c[3]),
+      banco: mayus(c[4]), moneda, capital: soles || dolares || 0,
+      tasa: numero(c[7]), dias: numero(c[8]),
+      interes: moneda === "PEN" ? numero(c[9]) : numero(c[10]),
+    });
+  });
+  return filas;
+}
+
+// Cruza lo que sale de los bancos con lo pegado de la hoja, fila por fila
+// (cada fila de la hoja se usa una sola vez: dos overnights iguales en dos
+// cuentas, como las BCP soles de REVO, cuentan como dos).
+function comparar(filasBanco, filasHoja) {
+  const cargadas = new Set(filasBanco.map((f) => mayus(f.empresa)));
+  const usadas = new Set();
+  const resultado = new Map();
+  const base = (f) => `${mayus(f.empresa)}|${mayus(f.banco)}|${f.moneda}|${Math.round(f.capital || 0)}`;
+  const buscar = (f, condicion) => filasHoja.findIndex((h, i) =>
+    !usadas.has(i) && base(h) === base(f) && condicion(h));
+
+  const diferencias = (f, h) => {
+    const d = [];
+    if (h.desde !== f.desde) d.push(`DESDE en la hoja ${h.desde || "vacío"}`);
+    if (h.hasta !== f.hasta) d.push(`HASTA en la hoja ${h.hasta}`);
+    if (h.interes == null || Math.abs(h.interes - f.interes) > 0.011) {
+      d.push(`interés en la hoja ${h.interes == null ? "vacío" : formatoMonto.format(h.interes)}`);
+    }
+    const tasa = f.tasa ? Number(f.tasa.replace("%", "")) : null;
+    if (tasa != null && h.tasa != null && Math.abs(h.tasa - tasa) > 0.005) d.push(`tasa en la hoja ${h.tasa}%`);
+    return d;
+  };
+
+  // 1) misma empresa, banco, moneda, capital y fechas; 2) misma una de las fechas.
+  for (const pasada of [(f) => (h) => h.desde === f.desde && h.hasta === f.hasta,
+                        (f) => (h) => h.hasta === f.hasta || (f.desde && h.desde === f.desde)]) {
+    filasBanco.forEach((f, i) => {
+      if (resultado.has(i)) return;
+      const j = buscar(f, pasada(f));
+      if (j < 0) return;
+      usadas.add(j);
+      const difs = diferencias(f, filasHoja[j]);
+      resultado.set(i, { estado: difs.length ? "distinto" : "ok", linea: filasHoja[j].linea, difs });
+    });
+  }
+  filasBanco.forEach((f, i) => { if (!resultado.has(i)) resultado.set(i, { estado: "falta" }); });
+
+  const soloHoja = [], otrasEmpresas = [];
+  filasHoja.forEach((h, i) => {
+    if (usadas.has(i)) return;
+    (cargadas.has(h.empresa) ? soloHoja : otrasEmpresas).push(h);
+  });
+  return { porFila: resultado, soloHoja, otrasEmpresas };
+}
+
+const ESTADO_HOJA = {
+  ok: ["✅ En la hoja", "est-ok"],
+  distinto: ["⚠️ No cuadra", "est-distinto"],
+  falta: ["⏳ Falta en la hoja", "est-falta"],
+};
+
+function estadoAX(f) {
+  const falta = [];
+  if (f.desde && !f.cod_cargo) falta.push("cargo");
+  if (!f.cod_abono) falta.push("abono");
+  return falta.length ? `⏳ Falta ${falta.join(" y ")}` : "✅ Aplicado";
+}
+
 function mostrarRegistroMes() {
   if (!config) return;
   const periodo = periodoRegistro();
@@ -610,13 +705,20 @@ function mostrarRegistroMes() {
   caja.hidden = false;
   const tsv = (lista) => lista.map((f) => valoresRegistro(f).join("\t")).join("\n");
 
+  const textoHoja = localStorage.getItem(`${PREFIJO_HOJA}${periodo}`) || "";
+  if (document.activeElement !== $("hoja-texto")) $("hoja-texto").value = textoHoja;
+  const filasHoja = textoHoja ? parsearHoja(textoHoja) : [];
+  const comp = filasHoja.length ? comparar(filas, filasHoja) : null;
+  const enHoja = (f, i) => estaRegistrado(f) || (comp && comp.porFila.get(i).estado !== "falta");
+  const soloProblemas = comp && $("solo-problemas").checked;
+
   const titulo = el("div", "titulo-codigos");
   titulo.appendChild(el("h2", "", `Registro de overnights · ${periodo}`));
   if (filas.length) {
     const descargar = el("button", "", "⬇ Descargar Excel");
     descargar.addEventListener("click", () => descargarExcel(filas, periodo));
-    const pendientes = filas.filter((f) => !estaRegistrado(f));
-    const copiarPend = el("button", "mini", `Copiar los ${pendientes.length} no registrados`);
+    const pendientes = filas.filter((f, i) => !enHoja(f, i));
+    const copiarPend = el("button", "mini", `Copiar los ${pendientes.length} que faltan en la hoja`);
     copiarPend.disabled = !pendientes.length;
     copiarPend.addEventListener("click", () => copiar(tsv(pendientes)));
     const copiarTodo = el("button", "mini", `Copiar todos (${filas.length})`);
@@ -628,26 +730,51 @@ function mostrarRegistroMes() {
     caja.appendChild(el("p", "vacio", "Aún no hay overnights guardados para este mes. Carga los Excel arriba."));
     return;
   }
+
+  // Resumen: AX y hoja.
+  const resumen = el("div", "resumen");
+  const dato = (valor, texto, clase = "") => {
+    const c = el("div", `dato ${clase}`);
+    c.append(el("strong", "", String(valor)), el("span", "", texto));
+    return c;
+  };
+  const sinAX = filas.filter((f) => estadoAX(f) !== "✅ Aplicado").length;
+  resumen.append(dato(filas.length, "overnights en los bancos"),
+    dato(sinAX, "sin aplicar del todo en AX", sinAX ? "alerta" : ""));
+  if (comp) {
+    const n = (e) => [...comp.porFila.values()].filter((r) => r.estado === e).length;
+    resumen.append(dato(n("ok"), "ya en la hoja"),
+      dato(n("falta"), "faltan en la hoja", n("falta") ? "alerta" : ""),
+      dato(n("distinto"), "no cuadran con la hoja", n("distinto") ? "alerta" : ""),
+      dato(comp.soloHoja.length, "solo en la hoja (no en bancos)", comp.soloHoja.length ? "alerta" : ""));
+  }
+  caja.appendChild(resumen);
   caja.appendChild(el("p", "sub",
-    "Una fila por overnight cuyo abono (HASTA) cae en el mes, ya aplicado o no. El Excel " +
-    "descargado empieza en la columna B, como la hoja OVERNIGHT; al copiar se pega desde " +
-    "DESDE hasta I. DÓLARES. Marca “Registrado” cuando ya lo pasaste."));
+    "Una fila por overnight cuyo abono (HASTA) cae en el mes, ya aplicado o no. AX: si el " +
+    "cargo y el abono ya tienen código de lote en el Excel del banco. Hoja: lo que pegaste de " +
+    "tu hoja OVERNIGHT. El Excel descargado empieza en la columna B; al copiar se pega desde " +
+    "DESDE hasta I. DÓLARES."));
 
   const tabla = el("table", "lineas registro");
   const cab = tabla.createTHead().insertRow();
-  for (const c of ["✓", ...COLUMNAS_REGISTRO, "TOTAL INT. USD", ""]) cab.appendChild(el("th", "", c));
+  const columnas = ["✓", "AX", ...(comp ? ["Hoja"] : []), ...COLUMNAS_REGISTRO, "TOTAL INT. USD", ""];
+  for (const c of columnas) cab.appendChild(el("th", "", c));
   const cuerpo = tabla.createTBody();
   let anterior = null;
-  for (const f of filas) {
+  filas.forEach((f, i) => {
+    const res = comp ? comp.porFila.get(i) : null;
+    const ax = estadoAX(f);
+    if (soloProblemas && res.estado === "ok" && ax === "✅ Aplicado") return;
     const tr = cuerpo.insertRow();
     if (anterior !== null && anterior !== f.empresa) tr.classList.add("nueva-empresa");
     anterior = f.empresa;
-    tr.classList.toggle("hecho", estaRegistrado(f));
+    tr.classList.toggle("hecho", !!enHoja(f, i) && ax === "✅ Aplicado");
     const tdCheck = el("td");
     const check = el("input");
     check.type = "checkbox";
-    check.title = "Registrado en la hoja OVERNIGHT";
-    check.checked = estaRegistrado(f);
+    check.title = "Marcar como registrado en la hoja OVERNIGHT";
+    check.checked = !!enHoja(f, i);
+    check.disabled = !!(res && res.estado !== "falta");
     check.addEventListener("change", () => {
       if (check.checked) localStorage.setItem(claveRegistro(f.clave_empresa, f), "1");
       else localStorage.removeItem(claveRegistro(f.clave_empresa, f));
@@ -655,12 +782,23 @@ function mostrarRegistroMes() {
     });
     tdCheck.appendChild(check);
     tr.appendChild(tdCheck);
+    const tdAX = el("td", `estado-fila ${ax.startsWith("✅") ? "ax-ok" : "ax-falta"}`, ax);
+    tdAX.title = [f.cod_cargo && `Cargo: ${f.cod_cargo}`, f.cod_abono && `Abono: ${f.cod_abono}`]
+      .filter(Boolean).join(" · ") || "Sin código de lote en el Excel";
+    tr.appendChild(tdAX);
+    if (comp) {
+      const td = el("td", `estado-fila hoja-${res.estado}`, ESTADO_HOJA[res.estado][0]);
+      if (res.linea) td.title = `Línea ${res.linea} de lo pegado`;
+      tr.appendChild(td);
+    }
 
     const valores = valoresRegistro(f);
-    valores.forEach((v, i) => {
-      const esNum = i >= 5 && i !== 7;
-      const mostrar = esNum && v !== "" && i !== 8 ? formatoMonto.format(Number(v)) : v;
-      tr.appendChild(celdaCopiable(mostrar, v, esNum || i === 7 ? "num" : ""));
+    valores.forEach((v, k) => {
+      const esNum = k >= 5 && k !== 7;
+      const mostrar = esNum && v !== "" && k !== 8 ? formatoMonto.format(Number(v)) : v;
+      const td = celdaCopiable(mostrar, v, esNum || k === 7 ? "num" : "");
+      if (k === 4) td.title = `Pestaña: ${f.origen[f.origen.length - 1].hoja} · clic para copiar`;
+      tr.appendChild(td);
     });
     tr.appendChild(el("td", "num", f.total_usd == null ? "" : formatoMonto.format(f.total_usd)));
     const accion = el("td", "accion");
@@ -670,16 +808,59 @@ function mostrarRegistroMes() {
     accion.appendChild(boton);
     tr.appendChild(accion);
 
-    if (f.avisos.length) {
+    const notas = [...f.avisos];
+    if (res && res.difs && res.difs.length) notas.unshift(`No cuadra con la hoja: ${res.difs.join(", ")}`);
+    if (notas.length) {
       const nota = cuerpo.insertRow();
-      const td = el("td", "nota", `⚠ ${f.clave_empresa}: ` + f.avisos.join(" · ") + "  (" +
+      const td = el("td", "nota", `⚠ ${f.clave_empresa}: ` + notas.join(" · ") + "  (" +
         f.origen.map((o) => `${o.hoja} fila ${o.fila}`).join(", ") + ")");
-      td.colSpan = COLUMNAS_REGISTRO.length + 3;
+      td.colSpan = columnas.length;
       nota.appendChild(td);
     }
-  }
+  });
   caja.appendChild(tabla);
+
+  // Al revés: filas de la hoja que no aparecen en los bancos.
+  if (comp && (comp.soloHoja.length || comp.otrasEmpresas.length)) {
+    if (comp.soloHoja.length) {
+      caja.appendChild(el("h3", "subtitulo", "En la hoja pero no en los bancos"));
+      caja.appendChild(el("p", "sub",
+        "Revisa si están duplicadas, con otro monto o empresa, o si el Excel del banco no las tiene."));
+      const t = el("table", "lineas registro");
+      const c = t.createTHead().insertRow();
+      for (const x of ["Línea", "DESDE", "HASTA", "Empresa", "BANCO", "Moneda", "Capital", "TASA", "Interés"]) {
+        c.appendChild(el("th", "", x));
+      }
+      const b = t.createTBody();
+      for (const h of comp.soloHoja) {
+        const tr = b.insertRow();
+        tr.classList.add("est-distinto");
+        for (const v of [h.linea, h.desde, h.hasta, h.empresa, h.banco, h.moneda]) tr.appendChild(el("td", "", String(v)));
+        tr.appendChild(el("td", "num", formatoMonto.format(h.capital)));
+        tr.appendChild(el("td", "num", h.tasa == null ? "" : `${h.tasa}%`));
+        tr.appendChild(el("td", "num", h.interes == null ? "" : formatoMonto.format(h.interes)));
+      }
+      caja.appendChild(t);
+    }
+    if (comp.otrasEmpresas.length) {
+      const nombres = [...new Set(comp.otrasEmpresas.map((h) => h.empresa))].join(", ");
+      caja.appendChild(el("p", "sub",
+        `${comp.otrasEmpresas.length} filas de la hoja son de empresas que no cargaste este mes (${nombres}); no se compararon.`));
+    }
+  }
 }
+
+$("hoja-comparar").addEventListener("click", () => {
+  localStorage.setItem(`${PREFIJO_HOJA}${periodoRegistro()}`, $("hoja-texto").value);
+  $("hoja-texto").blur();
+  mostrarRegistroMes();
+});
+$("hoja-borrar").addEventListener("click", () => {
+  localStorage.removeItem(`${PREFIJO_HOJA}${periodoRegistro()}`);
+  $("hoja-texto").value = "";
+  mostrarRegistroMes();
+});
+$("solo-problemas").addEventListener("change", mostrarRegistroMes);
 
 function estadoRegistro(texto, error = false) {
   $("reg-estado").textContent = texto;

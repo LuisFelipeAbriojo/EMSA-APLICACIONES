@@ -223,3 +223,25 @@ button.tema {
   font-size: 13px; padding: 6px 12px; white-space: nowrap;
 }
 button.tema:hover { border-color: var(--azul-osc); }
+
+/* ------------------------------------- comparación con la hoja OVERNIGHT */
+.panel-hoja {
+  background: var(--papel); border: 1px solid var(--linea); border-radius: var(--radio);
+  padding: 10px 16px; margin: 10px 0 0;
+}
+.panel-hoja summary { cursor: pointer; font-weight: 600; color: var(--azul-osc); }
+.panel-hoja textarea {
+  width: 100%; font-family: Consolas, "Cascadia Mono", monospace; font-size: 12.5px;
+  background: var(--campo); color: var(--tinta); border: 1px solid var(--linea);
+  border-radius: 6px; padding: 8px; resize: vertical;
+}
+.acciones-hoja { display: flex; align-items: center; gap: 12px; margin-top: 8px; flex-wrap: wrap; font-size: 13px; }
+.acciones-hoja .check { color: var(--suave); cursor: pointer; }
+#registro .resumen { margin: 12px 0 4px; }
+.dato.alerta strong { color: var(--rojo); }
+.ax-ok { color: var(--verde); }
+.ax-falta { color: var(--ambar); }
+.hoja-ok { color: var(--verde); }
+.hoja-falta { color: var(--ambar); }
+.hoja-distinto { color: var(--rojo); }
+.subtitulo { font-size: 15px; margin: 22px 0 2px; color: var(--rojo); }

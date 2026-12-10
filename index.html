@@ -72,6 +72,16 @@
     </section>
     <p id="reg-estado" class="estado">La empresa se reconoce por el nombre del archivo (p. ej. "ICP NOV 2026.xlsx"). Lo que cargues aquí o en Asientos queda guardado en este navegador.</p>
     <section id="reg-empresas" class="empresas-reg"></section>
+    <details id="reg-hoja" class="panel-hoja">
+      <summary>Comparar con mi hoja OVERNIGHT</summary>
+      <p class="sub">Copia de tu Google Sheet las filas del mes (de DESDE a I. DÓLARES; da igual si incluyes la columna A o TOTAL) y pégalas aquí. Se guardan por mes en este navegador.</p>
+      <textarea id="hoja-texto" rows="6" spellcheck="false" placeholder="10/11/2026	11/11/2026	NOVIEMBRE	INTERNATIONAL	BCP		150,000	3.10%	1		12.72"></textarea>
+      <div class="acciones-hoja">
+        <button type="button" id="hoja-comparar">Comparar</button>
+        <button type="button" id="hoja-borrar" class="mini">Borrar lo pegado</button>
+        <label class="check"><input type="checkbox" id="solo-problemas"> Mostrar solo lo que falta o no cuadra</label>
+      </div>
+    </details>
     <section id="registro" hidden></section>
    </div>
   </main>
