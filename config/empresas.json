@@ -11,6 +11,7 @@
   "empresas": {
     "ONE": {
       "codigo_ax": "osac",
+      "nombre_registro": "ONE",
       "prefijo_lote": "OSAC-",
       "hojas": {
         "BCP$":   { "banco": "BCP",  "moneda": "USD", "cuenta": "BCPUSDONE" },
@@ -21,6 +22,7 @@
     },
     "T1": {
       "codigo_ax": "t1sa",
+      "nombre_registro": "T1",
       "prefijo_lote": "T1",
       "hojas": {
         "BCP$":       { "banco": "BCP", "moneda": "USD", "cuenta": "BCPUSDT1SA" },
@@ -30,6 +32,7 @@
     },
     "ECNA": {
       "codigo_ax": "ecna",
+      "nombre_registro": "EUROCONNECT",
       "prefijo_lote": "ECNA",
       "hojas": {
         "BCP$":  { "banco": "BCP", "moneda": "USD", "cuenta": "BCPUSDECNA" },
@@ -38,6 +41,7 @@
     },
     "ECSA": {
       "codigo_ax": "ecsa",
+      "nombre_registro": "EURO CAMIONES",
       "prefijo_lote": "EC-",
       "hojas": {
         "BCP$":  { "banco": "BCP",  "moneda": "USD", "cuenta": "BCPUSDECSA" },
@@ -95,6 +99,7 @@
     },
     "ELSA": {
       "codigo_ax": null,
+      "nombre_registro": "EUROLIFT",
       "prefijo_lote": "EL",
       "hojas": {
         "BCP$":  { "banco": "BCP", "moneda": "USD", "cuenta": "BCPUSDELSA" },
@@ -108,6 +113,7 @@
     },
     "TIRO ALTO": {
       "codigo_ax": null,
+      "nombre_registro": "TIRO ALTO",
       "prefijo_lote": "TASA-",
       "hojas": {
         "BCP$":  { "banco": "BCP", "moneda": "USD", "cuenta": "BCPUSDTAS2" },
@@ -116,6 +122,7 @@
     },
     "REVO": {
       "codigo_ax": "rmsa",
+      "nombre_registro": "REVO MOTORS",
       "prefijo_lote": "RM",
       "cuentas_contables": {"comision": "95391001"},
       "nota_comision": "En REVO agrega a mano las dimensiones adicionales de la 95391001.",
@@ -134,6 +141,7 @@
     },
     "ESSA": {
       "codigo_ax": "essa",
+      "nombre_registro": "EUROSHOP",
       "prefijo_lote": "ES",
       "cuentas_contables": {"comision": "95391001"},
       "hojas": {
