@@ -313,14 +313,54 @@ function actualizarResumen(resultado) {
   }
 }
 
+// Qué cambió entre lo guardado en la página y la fila del Excel (si se corrigió).
+function cambios(antes, ahora) {
+  const lista = [];
+  if (antes.fecha !== ahora.fecha) lista.push(`fecha ${antes.fecha} → ${ahora.fecha}`);
+  if (antes.concepto !== ahora.concepto) lista.push(`concepto "${antes.concepto}" → "${ahora.concepto}"`);
+  if (Number(antes.monto).toFixed(2) !== Number(ahora.monto).toFixed(2)) {
+    lista.push(`monto ${formatoMonto.format(antes.monto)} → ${formatoMonto.format(ahora.monto)}`);
+  }
+  return lista;
+}
+
+// Si corrigieron en el Excel una fila cuyo código está guardado pero aún no
+// pegado (p. ej. la fecha), el código se pasa a la fila corregida. Solo cuando
+// es la misma pestaña y lado, cambió un único dato y no hay otra candidata.
+function reubicarCorregidas(resultado) {
+  const empresa = resultado.empresa;
+  const pendientes = resultado.asientos.flatMap(filasConLote);
+  const actuales = new Set([...pendientes, ...(resultado.con_codigo || [])].map(firma));
+  for (const g of lotesGuardados(empresa, resultado.periodo)) {
+    if (actuales.has(firma(g))) continue;
+    const candidatas = pendientes.filter((o) =>
+      o.hoja === g.hoja && o.lado === g.lado
+      && !localStorage.getItem(claveFila(empresa, o))
+      && cambios(g, o).length === 1);
+    if (candidatas.length !== 1) continue;
+    const o = candidatas[0];
+    const corregida = [g.corregida, ...cambios(g, o)].filter(Boolean).join(" · ");
+    const { clave, ...dato } = g;
+    localStorage.removeItem(clave);
+    localStorage.setItem(claveFila(empresa, o), JSON.stringify({
+      ...dato, fila: o.fila, fecha: o.fecha, concepto: o.concepto, monto: o.monto, corregida,
+    }));
+  }
+}
+
 // Compara los códigos guardados en la página con los del Excel cargado.
 //   ok: el Excel tiene ese código · falta: aún sin código · distinto: otro código.
+// Si la fila se corrigió en el Excel (fecha, concepto o monto) pero ya tiene
+// pegado el mismo código, se reconoce por el código y cuenta como ok.
 function conciliar(resultado) {
   const enExcel = new Map(); // firma -> [{codigo, fila}]
+  const porCodigo = new Map(); // pestaña|lado|CÓDIGO -> [filas]
   for (const o of resultado.con_codigo || []) {
     const lista = enExcel.get(firma(o)) || [];
     lista.push(o);
     enExcel.set(firma(o), lista);
+    const k = `${o.hoja}|${o.lado}|${o.codigo.trim().toUpperCase()}`;
+    porCodigo.set(k, [...(porCodigo.get(k) || []), o]);
   }
   const filaActual = new Map(); // firma -> fila en el Excel cargado (si se movió)
   for (const a of resultado.asientos) for (const o of a.origen) filaActual.set(firma(o), o.fila);
@@ -331,6 +371,13 @@ function conciliar(resultado) {
     if (igual) return { ...g, fila: igual.fila, estado: "ok" };
     if (encontrados.length) {
       return { ...g, fila: encontrados[0].fila, estado: "distinto", codigoExcel: encontrados[0].codigo };
+    }
+    const mismoCodigo = porCodigo.get(`${g.hoja}|${g.lado}|${g.lote}`) || [];
+    if (mismoCodigo.length) {
+      const o = [...mismoCodigo].sort((x, y) => cambios(g, x).length - cambios(g, y).length)[0];
+      const corregida = [g.corregida, ...cambios(g, o)].filter(Boolean).join(" · ");
+      return { ...g, fila: o.fila, fecha: o.fecha, concepto: o.concepto, monto: o.monto,
+               estado: "ok", corregida };
     }
     return { ...g, fila: filaActual.get(firma(g)) ?? g.fila, estado: "falta" };
   });
@@ -386,6 +433,9 @@ function mostrarCodigos(resultado) {
     hojaAnterior = f.hoja;
     const estadoTd = el("td", "estado-fila", ESTADOS[f.estado][0]);
     if (f.estado === "distinto") estadoTd.title = `En el Excel dice ${f.codigoExcel}`;
+    if (f.corregida) {
+      estadoTd.appendChild(el("div", "corregida", `Corregida en el Excel: ${f.corregida}`));
+    }
     tr.appendChild(estadoTd);
     for (const v of [f.hoja, f.fila, f.fecha, f.concepto, f.lado]) tr.appendChild(el("td", "", String(v)));
     tr.appendChild(el("td", "num", formatoMonto.format(f.monto)));
@@ -399,6 +449,7 @@ function mostrarCodigos(resultado) {
 }
 
 function mostrar(resultado) {
+  reubicarCorregidas(resultado);
   actualizarResumen(resultado);
   const cont = $("asientos");
   cont.innerHTML = "";
