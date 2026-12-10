@@ -4,12 +4,23 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Aplicaciones AX</title>
+  <script>
+    // Aplica el tema antes de pintar: el elegido, o el del sistema.
+    (function () {
+      var t = localStorage.getItem("tema");
+      if (!t) t = matchMedia("(prefers-color-scheme: dark)").matches ? "oscuro" : "claro";
+      document.documentElement.dataset.tema = t;
+    })();
+  </script>
   <link rel="stylesheet" href="web/estilos.css">
 </head>
 <body>
   <header class="barra">
-    <h1>Aplicaciones AX</h1>
-    <p class="sub">Genera las líneas de asiento de las operaciones marcadas en azul. El Excel se procesa en tu navegador y no se sube a ningún lado.</p>
+    <div class="titulos">
+      <h1>Aplicaciones AX</h1>
+      <p class="sub">Genera las líneas de asiento de las operaciones marcadas en azul. El Excel se procesa en tu navegador y no se sube a ningún lado.</p>
+    </div>
+    <button type="button" id="tema" class="tema" title="Cambiar entre modo claro y oscuro"></button>
   </header>
 
   <main>

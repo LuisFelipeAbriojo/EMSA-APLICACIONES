@@ -80,6 +80,19 @@ $("procesar").addEventListener("click", async () => {
   }
 });
 
+// ------------------------------------------------------------------- tema
+function pintarBotonTema() {
+  const oscuro = document.documentElement.dataset.tema === "oscuro";
+  $("tema").textContent = oscuro ? "☀️ Modo claro" : "🌙 Modo oscuro";
+}
+$("tema").addEventListener("click", () => {
+  const nuevo = document.documentElement.dataset.tema === "oscuro" ? "claro" : "oscuro";
+  document.documentElement.dataset.tema = nuevo;
+  localStorage.setItem("tema", nuevo);
+  pintarBotonTema();
+});
+pintarBotonTema();
+
 // ---------------------------------------------------------------- copiar
 let temporizador = null;
 async function copiar(texto, celda) {
