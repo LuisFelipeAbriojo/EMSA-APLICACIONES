@@ -46,6 +46,7 @@ class _Contexto:
         self.iniciales = cfg["iniciales"]
         self.todos = [m for movs in por_hoja.values() for m in movs]
         self.usados: set[tuple[str, int]] = set()
+        self.cargo_de = emparejar_overnights(self.todos)
 
     def banco(self, m: Movimiento) -> str:
         return self.hojas[m.hoja]["banco"]
@@ -115,6 +116,64 @@ def _clave_overnight(concepto: str) -> str:
     return " ".join(encontrado.group(1).split()) if encontrado else ""
 
 
+TASA_MIN, TASA_MAX = 0.3, 12.0  # % anual razonable para un overnight
+DIAS_MAX_OVERNIGHT = 10
+
+
+def _tasa_concepto(concepto: str) -> float | None:
+    encontrado = RE_TASA.search(concepto.upper())
+    try:
+        return float(encontrado.group(1)) if encontrado else None
+    except ValueError:
+        return None
+
+
+def _parece_overnight(m: Movimiento) -> bool:
+    """Por la glosa, o una fila pintada que no calza con otro tipo (glosa
+    mal escrita)."""
+    tipo = tipo_de(m.concepto)
+    return tipo == "OVERNIGHT" or (tipo is None and m.azul)
+
+
+def emparejar_overnights(todos: list[Movimiento]) -> dict:
+    """Para cada abono de overnight, su cargo: misma pestaña, el cargo antes y
+    por menos, con un interés que da una tasa anual razonable. Se prefiere el
+    de la misma glosa ("DEL x AL y"), el que tiene la tasa del concepto y el
+    más cercano. Cada cargo se usa una sola vez.
+    Devuelve {(hoja, fila) del abono: cargo}."""
+    abonos = sorted((m for m in todos if m.es_entrada and _parece_overnight(m)),
+                    key=lambda m: (m.fecha, m.fila))
+    cargos = [m for m in todos if not m.es_entrada and _parece_overnight(m)]
+    usados, pares = set(), {}
+    for a in abonos:
+        clave_a = _clave_overnight(a.concepto)
+        tasa_a = _tasa_concepto(a.concepto)
+        opciones = []
+        for c in cargos:
+            dias = (a.fecha - c.fecha).days
+            if (c.hoja != a.hoja or (c.hoja, c.fila) in usados
+                    or not 0 <= dias <= DIAS_MAX_OVERNIGHT or not c.haber < a.debe):
+                continue
+            # dias 0: el Excel trae el abono con la misma fecha que el cargo.
+            implicita = (a.debe - c.haber) / c.haber * 360 / max(dias, 1) * 100
+            if not TASA_MIN <= implicita <= TASA_MAX:
+                continue
+            # Ninguno de los dos dice OVERNIGHT: solo si ambos están pintados.
+            if tipo_de(a.concepto) != "OVERNIGHT" and tipo_de(c.concepto) != "OVERNIGHT":
+                if not (a.azul and c.azul):
+                    continue
+            tasa = tasa_a or _tasa_concepto(c.concepto)
+            opciones.append((
+                not clave_a or _clave_overnight(c.concepto) != clave_a,
+                abs(implicita - tasa) if tasa else 1.0,
+                dias, -c.fila, c))
+        if opciones:
+            cargo = min(opciones, key=lambda x: x[:4])[4]
+            usados.add((cargo.hoja, cargo.fila))
+            pares[(a.hoja, a.fila)] = cargo
+    return pares
+
+
 def _overnight(ctx: _Contexto, m: Movimiento) -> Asiento:
     avisos = []
     tasa_txt = RE_TASA.search(m.concepto.upper())
@@ -133,15 +192,12 @@ def _overnight(ctx: _Contexto, m: Movimiento) -> Asiento:
         return Asiento("CARGO OVERNIGHT", desc, lineas, _origen(m), avisos)
 
     # ABONO: vuelve capital + intereses. El capital sale del cargo previo.
-    clave = _clave_overnight(m.concepto)
-    candidatos = [c for c in ctx.todos
-                  if c.hoja == m.hoja and not c.es_entrada and c.fecha <= m.fecha
-                  and tipo_de(c.concepto) == "OVERNIGHT"
-                  and _clave_overnight(c.concepto) == clave
-                  and c.haber <= m.debe]
-    cargo = max(candidatos, key=lambda c: (c.fecha, c.fila), default=None)
+    cargo = ctx.cargo_de.get((m.hoja, m.fila))
     if cargo:
         capital = cargo.haber
+        if _clave_overnight(cargo.concepto) != _clave_overnight(m.concepto):
+            avisos.append(f"La glosa del cargo ({cargo.hoja} fila {cargo.fila}) no "
+                          "coincide con la del abono; lo emparejé por montos. Revísalo.")
     else:
         capital = float(int(m.debe // 1000) * 1000)
         avisos.append("No encontré el cargo de este overnight: el capital se "
@@ -317,6 +373,66 @@ def _cambio(ctx: _Contexto, m: Movimiento) -> Asiento:
     return Asiento("CAMBIO MONEDA", desc, lineas, _origen(pen, usd), avisos)
 
 
+# ---------------------------------------------------- registro de overnights
+MESES = ["ENERO", "FEBRERO", "MARZO", "ABRIL", "MAYO", "JUNIO", "JULIO",
+         "AGOSTO", "SETIEMBRE", "OCTUBRE", "NOVIEMBRE", "DICIEMBRE"]
+
+
+def registro_overnights(ctx: _Contexto, inicio: date, fin: date) -> list[dict]:
+    """Una fila por overnight cuyo abono (HASTA) cae en el mes, aplicado o
+    no, con el formato de la hoja OVERNIGHT."""
+    reg = ctx.cfg.get("registro_overnight", {})
+    bancos = reg.get("bancos", {})
+    nombre = ctx.emp.get("nombre_registro") or ctx.emp.get("nombre") or ""
+    orden = {h: i for i, h in enumerate(ctx.hojas)}
+    filas = []
+    for a in ctx.todos:
+        if not (a.es_entrada and inicio <= a.fecha <= fin and _parece_overnight(a)):
+            continue
+        cargo = ctx.cargo_de.get((a.hoja, a.fila))
+        if cargo is None and tipo_de(a.concepto) != "OVERNIGHT":
+            continue  # fila pintada sin cargo: no es un overnight
+        avisos = []
+        if cargo:
+            capital = cargo.haber
+            if _clave_overnight(cargo.concepto) != _clave_overnight(a.concepto):
+                avisos.append("Glosas distintas entre cargo y abono; emparejado por montos.")
+            if cargo.fecha == a.fecha:
+                avisos.append("El cargo y el abono tienen la misma fecha en el Excel.")
+        elif a.debe < 1000:
+            capital = None  # solo intereses (p. ej. una regularización)
+            avisos.append("Solo intereses (regularización): revisa a qué overnight corresponde.")
+        elif a.debe % 1000 == 0:
+            continue  # vuelve el capital sin intereses: no hay nada que registrar
+        else:
+            capital = float(int(a.debe // 1000) * 1000)
+            avisos.append("No encontré el cargo: capital estimado redondeando a miles.")
+        tasa = _tasa_concepto(a.concepto) or (cargo and _tasa_concepto(cargo.concepto))
+        if not tasa:
+            avisos.append("La glosa no trae la tasa.")
+        moneda = ctx.moneda(a)
+        etiqueta = ctx.banco(a).split(" ")[0]
+        interes = round(a.debe - (capital or 0), 2)
+        filas.append({
+            "desde": fmt.fecha_linea(cargo.fecha) if cargo else "",
+            "hasta": fmt.fecha_linea(a.fecha),
+            "mes": MESES[a.fecha.month - 1],
+            "empresa": nombre,
+            "banco": bancos.get(etiqueta, etiqueta),
+            "moneda": moneda,
+            "capital": capital,
+            "tasa": f"{tasa:.2f}%" if tasa else "",
+            "dias": (a.fecha - cargo.fecha).days if cargo else None,
+            "interes": interes,
+            "total_usd": interes if moneda == "USD" else None,
+            "origen": _origen(*(x for x in (cargo, a) if x)),
+            "avisos": avisos,
+            "_orden": (orden.get(a.hoja, 99), cargo.fecha if cargo else a.fecha, a.fila),
+        })
+    filas.sort(key=lambda f: f.pop("_orden"))
+    return filas
+
+
 # --------------------------------------------------------------- principal
 ARMADORES = {"OVERNIGHT": _overnight, "BCR": _bcr, "CAMBIO": _cambio,
              "REEMBOLSO": _reembolso}
@@ -371,4 +487,5 @@ def procesar(por_hoja: dict[str, list[Movimiento]], cfg: dict, empresa: str,
                        for m in ctx.todos
                        if m.codigo and inicio <= m.fecha <= fin],
         "no_reconocidas": no_reconocidas,
+        "registro_overnight": registro_overnights(ctx, inicio, fin),
     }

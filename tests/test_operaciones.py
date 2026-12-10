@@ -18,9 +18,11 @@ CFG = {
         "overnight": "10510003", "intereses": "77210001", "comision": "95391007",
         "ganancia_cambio": "77610001", "perdida_cambio": "67610001",
     },
+    "registro_overnight": {"bancos": {"SBK": "SCOTIABANK"}},
     "empresas": {
         "ONE": {
             "codigo_ax": "osac",
+            "nombre_registro": "ONE SAC",
             "hojas": {
                 "BCP$": {"banco": "BCP", "moneda": "USD", "cuenta": "BCPUSDONE"},
                 "BCP S": {"banco": "BCP", "moneda": "PEN", "cuenta": "BCPSOLONE"},
@@ -184,6 +186,38 @@ class Asientos(unittest.TestCase):
         self.assertEqual([(l["debito"], l["credito"], l["tipo_tr"]) for l in a["lineas"]],
                          [(6945.91, None, "001"), (None, 6945.91, "003")])
         self.assertEqual([o["hoja"] for o in a["origen"]], ["IBK S", "BCP S"])
+
+    def test_abono_con_glosa_mal_escrita_se_empareja_por_montos(self):
+        r = correr([
+            mov("BCP S", 1, 1, "OVERNIGHT DEL 1 AL 3 TASA 4.12% PLAZO 2D", haber=450000),
+            mov("BCP S", 2, 2, "OVERNIGHT DEL 2 AL 3 TASA 4.15% PLAZO 1D", haber=315000),
+            mov("BCP S", 3, 3, "OVERNIGHT DEL 1 AL 3 TASA 4.12% PLAZO 2D", debe=450100.95),
+            mov("BCP S", 4, 3, "OVERNIGHT DEL 1 AL 3 TASA 4.12% PLAZO 2D", debe=315035.58),
+        ])
+        abonos = [a for a in r["asientos"] if a["tipo"] == "ABONO OVERNIGHT"]
+        self.assertEqual([a["lineas"][0]["credito"] for a in abonos], [100.95, 35.58])
+        self.assertEqual(abonos[1]["origen"][1]["fila"], 2)
+        self.assertIn("glosa", abonos[1]["avisos"][0])
+
+    def test_registro_overnight(self):
+        r = correr([
+            mov("BCP$", 1, 10, "OVERNIGHT DEL 10 AL 11 TASA 3.10% PLAZO 1D", haber=150000, azul=False, codigo="OSAC-1"),
+            mov("BCP$", 2, 11, "OVERNIGHT DEL 10 AL 11 TASA 3.10% PLAZO 1D", debe=150012.72, azul=False, codigo="OSAC-2"),
+            mov("BCP S", 3, 30, "OVERNIGHT DEL 30 AL 1 TASA 4.15% PLAZO 1D", haber=700000, mes=11),
+            mov("BCP S", 4, 1, "OVERNIGHT DEL 30 AL 1 TASA 4.15% PLAZO 1D", debe=700080.69),
+            mov("BCP S", 5, 31, "OVERNIGHT DEL 31 AL 2 TASA 4.10% PLAZO 2D", haber=500000),  # abono en enero
+            mov("BCP S", 6, 3, "OVERNIGHT DEL 3 AL 4", haber=900000, azul=False),  # sin intereses
+            mov("BCP S", 7, 3, "OVERNIGHT DEL 3 AL 4", debe=900000, azul=False),
+        ])
+        filas = [(f["desde"], f["hasta"], f["mes"], f["empresa"], f["banco"], f["moneda"],
+                  f["capital"], f["tasa"], f["dias"], f["interes"], f["total_usd"])
+                 for f in r["registro_overnight"]]
+        self.assertEqual(filas, [
+            ("10/12/2026", "11/12/2026", "DICIEMBRE", "ONE SAC", "BCP", "USD",
+             150000, "3.10%", 1, 12.72, 12.72),
+            ("30/11/2026", "01/12/2026", "DICIEMBRE", "ONE SAC", "BCP", "PEN",
+             700000, "4.15%", 1, 80.69, None),
+        ])
 
     def test_orden_por_hoja_y_fila(self):
         # El orden de las hojas es el del Excel (orden de inserción), no la fecha.

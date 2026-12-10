@@ -53,6 +53,7 @@
     },
     "ICP": {
       "codigo_ax": "ipsa",
+      "nombre_registro": "INTERNATIONAL",
       "prefijo_lote": "IP",
       "hojas": {
         "BCP$":      { "banco": "BCP", "moneda": "USD", "cuenta": "BCPUSDIPSA" },
@@ -73,6 +74,7 @@
     },
     "SBSA": {
       "codigo_ax": null,
+      "nombre_registro": "SAN BARTOLOME",
       "prefijo_lote": "SB-",
       "hojas": {
         "BCP $":     { "banco": "BCP", "moneda": "USD", "cuenta": "BCPUSDSBSA" },

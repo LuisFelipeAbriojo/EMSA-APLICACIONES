@@ -145,6 +145,15 @@ button.mini {
 .origen { color: var(--suave); font-size: 12px; margin: 8px 0 0; }
 .vacio { color: var(--suave); }
 
+#registro {
+  margin-top: 26px; background: var(--papel); border: 1px solid var(--linea);
+  border-left: 5px solid var(--morado); border-radius: var(--radio); padding: 14px 16px;
+}
+#registro h2 { font-size: 17px; margin: 0; }
+#registro tr.hecho td { color: var(--suave); }
+#registro tr.hecho { opacity: .6; }
+.registro td, .registro th { padding: 5px 6px; }
+
 #no-reconocidas { margin-top: 26px; }
 #no-reconocidas h2 { font-size: 17px; margin: 0; }
 

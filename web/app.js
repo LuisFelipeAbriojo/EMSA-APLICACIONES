@@ -461,6 +461,96 @@ function mostrarCodigos(resultado) {
   caja.appendChild(tabla);
 }
 
+// --------------------------------------------------- registro de overnights
+// Formato de la hoja OVERNIGHT (columnas B a L). TOTAL INT. EN USD (M) se
+// muestra pero no se copia, para no pisar una fórmula.
+const COLUMNAS_REGISTRO = ["DESDE", "HASTA", "MES", "Empresa", "BANCO", "SOLES", "DÓLARES",
+  "TASA", "DÍAS", "I. SOLES", "I. DÓLARES"];
+
+function valoresRegistro(f) {
+  const soles = f.moneda === "PEN";
+  const num = (v) => (v == null ? "" : String(v));
+  return [f.desde, f.hasta, f.mes, f.empresa, f.banco,
+    soles ? num(f.capital) : "", soles ? "" : num(f.capital),
+    f.tasa, num(f.dias),
+    soles ? f.interes.toFixed(2) : "", soles ? "" : f.interes.toFixed(2)];
+}
+
+const claveRegistro = (empresa, f) => {
+  const abono = f.origen[f.origen.length - 1];
+  return `registrado:${empresa}:${abono.hoja}|${abono.fecha}|${Number(abono.monto).toFixed(2)}`;
+};
+
+function mostrarRegistro(resultado) {
+  const filas = resultado.registro_overnight || [];
+  const caja = $("registro");
+  caja.innerHTML = "";
+  caja.hidden = !filas.length;
+  if (!filas.length) return;
+  const empresa = resultado.empresa;
+  const registrado = (f) => localStorage.getItem(claveRegistro(empresa, f)) === "1";
+  const tsv = (lista) => lista.map((f) => valoresRegistro(f).join("\t")).join("\n");
+
+  const titulo = el("div", "titulo-codigos");
+  titulo.appendChild(el("h2", "", `Registro de overnights · ${filas[0].mes}`));
+  const pendientes = filas.filter((f) => !registrado(f));
+  const copiarPend = el("button", "mini", `Copiar los ${pendientes.length} no registrados`);
+  copiarPend.disabled = !pendientes.length;
+  copiarPend.addEventListener("click", () => copiar(tsv(pendientes)));
+  const copiarTodo = el("button", "mini", `Copiar todos (${filas.length})`);
+  copiarTodo.addEventListener("click", () => copiar(tsv(filas)));
+  titulo.append(copiarPend, copiarTodo);
+  caja.appendChild(titulo);
+  caja.appendChild(el("p", "sub",
+    "Una fila por overnight cuyo abono (HASTA) cae en el mes, ya aplicado o no. Pega en la " +
+    "hoja OVERNIGHT desde la columna DESDE; se copia hasta I. DÓLARES. Marca " +
+    "“Registrado” cuando ya lo pasaste."));
+
+  const tabla = el("table", "lineas registro");
+  const cab = tabla.createTHead().insertRow();
+  for (const c of ["✓", ...COLUMNAS_REGISTRO, "TOTAL INT. USD", ""]) cab.appendChild(el("th", "", c));
+  const cuerpo = tabla.createTBody();
+  for (const f of filas) {
+    const tr = cuerpo.insertRow();
+    tr.classList.toggle("hecho", registrado(f));
+    const tdCheck = el("td");
+    const check = el("input");
+    check.type = "checkbox";
+    check.title = "Registrado en la hoja OVERNIGHT";
+    check.checked = registrado(f);
+    check.addEventListener("change", () => {
+      if (check.checked) localStorage.setItem(claveRegistro(empresa, f), "1");
+      else localStorage.removeItem(claveRegistro(empresa, f));
+      mostrarRegistro(resultado);
+    });
+    tdCheck.appendChild(check);
+    tr.appendChild(tdCheck);
+
+    const valores = valoresRegistro(f);
+    valores.forEach((v, i) => {
+      const esNum = i >= 5 && i !== 7;
+      const mostrar = esNum && v !== "" && i !== 8 ? formatoMonto.format(Number(v)) : v;
+      tr.appendChild(celdaCopiable(mostrar, v, esNum || i === 7 ? "num" : ""));
+    });
+    tr.appendChild(el("td", "num", f.total_usd == null ? "" : formatoMonto.format(f.total_usd)));
+    const accion = el("td", "accion");
+    const boton = el("button", "mini", "fila");
+    boton.title = "Copiar la fila (DESDE a I. DÓLARES)";
+    boton.addEventListener("click", () => copiar(valores.join("\t"), tr));
+    accion.appendChild(boton);
+    tr.appendChild(accion);
+
+    if (f.avisos.length) {
+      const nota = cuerpo.insertRow();
+      const td = el("td", "nota", "⚠ " + f.avisos.join(" · ") + "  (" +
+        f.origen.map((o) => `${o.hoja} fila ${o.fila}`).join(", ") + ")");
+      td.colSpan = COLUMNAS_REGISTRO.length + 3;
+      nota.appendChild(td);
+    }
+  }
+  caja.appendChild(tabla);
+}
+
 function mostrar(resultado) {
   reubicarCorregidas(resultado);
   actualizarResumen(resultado);
@@ -474,6 +564,7 @@ function mostrar(resultado) {
   }
   resultado.asientos.forEach((a, i) => cont.appendChild(tarjeta(resultado, a, i + 1)));
   mostrarCodigos(resultado);
+  mostrarRegistro(resultado);
 
   const nr = $("no-reconocidas");
   nr.innerHTML = "";
