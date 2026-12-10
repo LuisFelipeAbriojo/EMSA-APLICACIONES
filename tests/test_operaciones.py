@@ -7,6 +7,7 @@ import unittest
 from datetime import date
 
 from aplicador import formato as fmt
+from aplicador.lector import patron_codigo
 from aplicador.modelos import Movimiento
 from aplicador.operaciones import procesar, tipo_de
 
@@ -66,6 +67,16 @@ class Formato(unittest.TestCase):
         self.assertEqual(tipo_de("CAMBIO DOLARES CON ICP TC 3.4680"), "CAMBIO")
         self.assertIsNone(tipo_de("COMPRA RSAC BVP245"))
         self.assertEqual(tipo_de("REEMBOLSO DE CAJA"), "REEMBOLSO")
+
+    def test_codigo_ax_por_prefijo(self):
+        casos = {"OSAC-": ["OSAC-123456", "osac-1"], "T1": ["T123085605"],
+                 "EC-": ["EC-4587915"], "RM": ["RM1129001"], "ECNA": ["ECNA108104"]}
+        for prefijo, buenos in casos.items():
+            for codigo in buenos:
+                self.assertTrue(patron_codigo(prefijo).match(codigo.upper()), codigo)
+        # Números de operación del banco guardados como texto: no son lotes.
+        for malo in ["00000000", "00030000", "EXTORNARAN", "ES CAMBIO"]:
+            self.assertIsNone(patron_codigo("ES").match(malo), malo)
 
 
 class Asientos(unittest.TestCase):
