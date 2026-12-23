@@ -68,6 +68,13 @@ Al recargar el Excel, la página compara sus códigos con los de la hoja:
 Borrar una alerta no toca el Excel ni AX. Se puede deshacer, y queda en
 **Alertas borradas** por si hay que restaurarla.
 
+## Apariencia
+
+El botón **Apariencia** cambia el estilo (panel lateral, banca digital o
+compacto), el color y el modo claro u oscuro. Se recuerda en el navegador y
+cada estilo guarda su propio color. Los estilos y colores están en
+`web/temas.css`; las letras, en `web/fuentes` (licencia OFL).
+
 ## Configuración
 
 Todo lo que cambia por empresa está en [`config/empresas.json`](config/empresas.json):

@@ -5,32 +5,51 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Aplicaciones AX</title>
   <script>
-    // Aplica el tema antes de pintar: el elegido, o el del sistema.
-    (function () {
-      var t = localStorage.getItem("tema");
-      if (!t) t = matchMedia("(prefers-color-scheme: dark)").matches ? "oscuro" : "claro";
-      document.documentElement.dataset.tema = t;
-    })();
+    // Aplica la apariencia antes de pintar: la elegida, o la de fábrica (y el
+    // modo claro u oscuro del sistema). Cada estilo recuerda su propio color.
+    window.APARIENCIA = {
+      estilos: { a: "Panel lateral", b: "Banca digital", c: "Compacto" },
+      colorInicial: { a: "verde", b: "azul", c: "ambar" },
+      colores: { azul: "Azul", verde: "Verde", turquesa: "Turquesa", morado: "Morado",
+                 rosa: "Rosa", naranja: "Naranja", ambar: "Ámbar" },
+      aplicar: function () {
+        var html = document.documentElement.dataset;
+        var estilo = localStorage.getItem("estilo");
+        if (!this.estilos[estilo]) estilo = "b";
+        var color = localStorage.getItem("color:" + estilo);
+        if (!this.colores[color]) color = this.colorInicial[estilo];
+        html.estilo = estilo;
+        html.color = color;
+        html.tema = localStorage.getItem("tema")
+          || (matchMedia("(prefers-color-scheme: dark)").matches ? "oscuro" : "claro");
+      },
+    };
+    APARIENCIA.aplicar();
   </script>
   <script>
     // Siempre la última versión de estilos y script (evita mezclar versiones en caché).
     window.VERSION = Date.now();
-    document.write('<link rel="stylesheet" href="web/estilos.css?v=' + VERSION + '">');
+    document.write('<link rel="stylesheet" href="web/estilos.css?v=' + VERSION + '">'
+      + '<link rel="stylesheet" href="web/temas.css?v=' + VERSION + '">');
   </script>
 </head>
 <body>
+  <div class="lateral">
   <header class="barra">
     <div class="titulos">
       <h1>Aplicaciones AX</h1>
       <p class="sub">Genera las líneas de asiento de las operaciones marcadas en azul. El Excel se procesa en tu navegador y no se sube a ningún lado.</p>
     </div>
-    <button type="button" id="tema" class="tema" title="Cambiar entre modo claro y oscuro"></button>
+    <button type="button" class="boton-apariencia" popovertarget="apariencia">Apariencia</button>
   </header>
 
   <nav class="pestanas">
     <button type="button" class="pestana activa" data-vista="asientos">Asientos</button>
     <button type="button" class="pestana" data-vista="registro">Registro de overnights</button>
   </nav>
+  </div>
+
+  <div id="apariencia" class="apariencia" popover aria-label="Apariencia"></div>
 
   <main>
    <div id="vista-asientos" class="vista">

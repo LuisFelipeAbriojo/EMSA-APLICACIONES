@@ -218,12 +218,6 @@ button.mini {
 
 .barra { display: flex; align-items: flex-start; gap: 16px; }
 .barra .titulos { flex: 1; }
-button.tema {
-  background: var(--campo); color: var(--tinta); border-color: var(--linea);
-  font-size: 13px; padding: 6px 12px; white-space: nowrap;
-}
-button.tema:hover { border-color: var(--azul-osc); }
-
 /* ------------------------------------- comparación con la hoja OVERNIGHT */
 .panel-hoja {
   background: var(--papel); border: 1px solid var(--linea); border-radius: var(--radio);

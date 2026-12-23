@@ -10,7 +10,7 @@ const $ = (id) => document.getElementById(id);
 
 // Si el navegador mezcló una página vieja (en caché) con este script, falta
 // lo nuevo: se recarga una vez con otra URL para traer la página al día.
-if (!$("vista-registro") || !$("tema") || !$("clasificador")) {
+if (!$("vista-registro") || !$("clasificador") || !$("apariencia")) {
   const url = new URL(location.href);
   if (!url.searchParams.has("recarga")) {
     url.searchParams.set("recarga", Date.now());
@@ -136,18 +136,40 @@ $("procesar").addEventListener("click", async () => {
   }
 });
 
-// ------------------------------------------------------------------- tema
-function pintarBotonTema() {
-  const oscuro = document.documentElement.dataset.tema === "oscuro";
-  $("tema").textContent = oscuro ? "☀️ Modo claro" : "🌙 Modo oscuro";
+// ------------------------------------------------------------- apariencia
+// Estilo, color y modo se guardan en el navegador; index.html los aplica.
+function pintarApariencia() {
+  const caja = $("apariencia");
+  const { estilo, color, tema } = document.documentElement.dataset;
+  caja.innerHTML = "";
+  const grupo = (titulo, opciones, elegida, guardar, muestra = false) => {
+    const nodo = el("div", "grupo");
+    nodo.setAttribute("role", "group");
+    nodo.setAttribute("aria-label", titulo);
+    for (const [clave, nombre] of Object.entries(opciones)) {
+      const b = el("button", muestra ? "muestra" : "elegible", muestra ? "" : nombre);
+      if (muestra) {
+        b.dataset.color = clave;
+        b.title = nombre;
+        b.setAttribute("aria-label", nombre);
+      }
+      b.setAttribute("aria-pressed", clave === elegida);
+      b.addEventListener("click", () => {
+        guardar(clave);
+        APARIENCIA.aplicar();
+        pintarApariencia();
+        // Al redibujar se pierde el foco: vuelve a la opción elegida.
+        caja.querySelector(`[aria-label="${titulo}"] [aria-pressed="true"]`).focus();
+      });
+      nodo.appendChild(b);
+    }
+    caja.append(el("h2", "", muestra ? `${titulo}: ${opciones[elegida]}` : titulo), nodo);
+  };
+  grupo("Estilo", APARIENCIA.estilos, estilo, (v) => localStorage.setItem("estilo", v));
+  grupo("Color", APARIENCIA.colores, color, (v) => localStorage.setItem(`color:${estilo}`, v), true);
+  grupo("Modo", { claro: "Claro", oscuro: "Oscuro" }, tema, (v) => localStorage.setItem("tema", v));
 }
-$("tema").addEventListener("click", () => {
-  const nuevo = document.documentElement.dataset.tema === "oscuro" ? "claro" : "oscuro";
-  document.documentElement.dataset.tema = nuevo;
-  localStorage.setItem("tema", nuevo);
-  pintarBotonTema();
-});
-pintarBotonTema();
+pintarApariencia();
 
 // ---------------------------------------------------------------- copiar
 let temporizador = null;
@@ -974,7 +996,9 @@ function mostrarRegistroMes() {
       nota.appendChild(td);
     }
   });
-  caja.appendChild(tabla);
+  const marco = el("div", "marco-tabla");
+  marco.appendChild(tabla);
+  caja.appendChild(marco);
 
   // Al revés: filas de la hoja que no aparecen en los bancos.
   if (comp && (comp.soloHoja.length || comp.otrasEmpresas.length)) {
