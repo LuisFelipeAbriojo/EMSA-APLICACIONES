@@ -128,6 +128,20 @@ class Asientos(unittest.TestCase):
             "011226 LA BCR DEL BBVA AL IBK $125K": [("BBVA$", 6), ("IBK$", 1)],
         })
 
+    def test_transferencia_de_la_misma_empresa_es_bcr(self):
+        r = correr([
+            mov("BCP$", 1, 3, "TRANSF. DE ONE BBVA", debe=5000),
+            mov("IBK$", 2, 3, "TRANSF. A ONE BCP", haber=5000),
+            mov("BBVA$", 3, 3, "TRANSF. A ONE BCP", haber=5000),
+        ])
+        self.assertEqual(r["asientos"][0]["descripcion"], "031226 LA BCR DEL BBVA AL BCP $5K")
+        # Sin la otra fila, el banco sale de la glosa y no el nombre de la empresa.
+        a, = correr([mov("BCP$", 1, 3, "TRANSF. DE ONE BBVA", debe=5000)])["asientos"]
+        self.assertEqual(a["descripcion"], "031226 LA BCR DEL BBVA AL BCP $5K")
+        # Otra empresa: no es un traspaso entre cuentas propias.
+        r = correr([mov("BCP$", 1, 3, "TRANSF. DE ECSA BBVA", debe=5000)])
+        self.assertEqual((r["asientos"], len(r["no_reconocidas"])), ([], 1))
+
     def test_overnight_cargo_y_abono(self):
         r = correr([
             mov("BCP S", 1, 1, "OVERNIGHT DEL 1 AL 2 TASA 4.10% PLAZO 1D", haber=350000),

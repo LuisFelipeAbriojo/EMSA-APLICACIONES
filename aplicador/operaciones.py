@@ -54,6 +54,7 @@ class _Contexto:
         self.iniciales = cfg["iniciales"]
         self.todos = [m for movs in por_hoja.values() for m in movs]
         self.usados: set[tuple[str, int]] = set()
+        self.re_propia = self._patron_propia(empresa)
         # Lo que el usuario clasificó a mano manda sobre la glosa.
         self.forzado: dict[tuple[str, int], str] = {}  # fila -> tipo
         self.manual_de: dict[tuple[str, int], dict] = {}  # fila -> clasificación
@@ -68,7 +69,24 @@ class _Contexto:
 
     # -- clasificación a mano ------------------------------------------------
     def tipo(self, m: Movimiento) -> str | None:
-        return self.forzado.get(_id(m)) or tipo_de(m.concepto)
+        return (self.forzado.get(_id(m)) or tipo_de(m.concepto)
+                or ("BCR" if self.re_propia.search(m.concepto.upper()) else None))
+
+    def _patron_propia(self, empresa: str):
+        """"TRANSF. DE ECSA BBVA" en el Excel de ECSA es un BCR: la transferencia
+        nombra a la misma empresa y a uno de sus bancos. Si nombra a otra
+        empresa no lo es, y queda sin reconocer."""
+        nombres = {empresa, self.emp.get("codigo_ax"), self.emp.get("nombre_registro")}
+        bancos = {h["banco"].split()[0] for h in self.hojas.values()}
+
+        def opciones(textos):
+            return "|".join(re.escape(t.upper()) for t in sorted(filter(None, textos)))
+        return re.compile(rf"^TRANS?F\w*\.?\s*(?:(?:AL?|DEL?)\s+)?(?:{opciones(nombres)})"
+                          rf"\s+(?:AL?\s+|DEL?\s+)?({opciones(bancos)})\b")
+
+    def banco_mencionado(self, concepto: str) -> str | None:
+        propia = self.re_propia.search(concepto.upper())
+        return propia.group(1) if propia else _banco_mencionado(concepto)
 
     def _ubicar(self, ref: dict, tomadas: set) -> Movimiento | None:
         """La fila del Excel que el usuario clasificó. Se busca por contenido,
@@ -363,7 +381,7 @@ def _traspaso(ctx: _Contexto, m: Movimiento, tipo: str):
         """¿El banco que nombra un concepto es el de la otra fila?"""
         if tipo != "BCR":
             return True
-        nombre = _banco_mencionado(mov_concepto.concepto)
+        nombre = ctx.banco_mencionado(mov_concepto.concepto)
         etiqueta = ctx.banco(mov_banco).upper()
         return nombre is None or nombre in etiqueta or etiqueta in nombre
 
@@ -398,7 +416,7 @@ AVISO_SIN_PAR = ("No encontré la otra cuenta (mismo día, misma moneda, mismo "
 
 def _bcr(ctx: _Contexto, m: Movimiento) -> Asiento:
     avisos = []
-    mencionado = _banco_mencionado(m.concepto)
+    mencionado = ctx.banco_mencionado(m.concepto)
     salida, entrada = _traspaso(ctx, m, "BCR")
     if salida is None or entrada is None:
         avisos.append(AVISO_SIN_PAR)

@@ -32,6 +32,10 @@ sube a ningún servidor.
 | Abono overnight | `021226 LA ABONO OVERNIGHT 4.1% S/350K` | 77210001 crédito (interés) · 10510003 crédito (capital) · banco débito 001 |
 | Cambio de moneda | `121226 LA CAMBIO MONEDA TC 3.40 $35K` | dif. de cambio (monto según AX) · banco soles · banco dólares |
 
+También cuenta como BCR una transferencia que nombra a la misma empresa y a uno
+de sus bancos: `TRANSF. DE ECSA BBVA` en el Excel de ECSA. En el de otra empresa
+queda sin reconocer.
+
 ## Clasificar a mano
 
 Las filas azules que no calzan con ningún tipo salen arriba, en **Filas sin
