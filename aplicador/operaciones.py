@@ -7,8 +7,10 @@ from datetime import date, timedelta
 from . import formato as fmt
 from .modelos import Asiento, Linea, Movimiento
 
-RE_OVERNIGHT = re.compile(r"OVE\w*NIGHT")
-RE_OVERNIGHT_CLAVE = re.compile(r"OVE\w*NIGHT\s*(.*?)\s*TASA", re.S)
+# Con los errores de tipeo habituales: OVERNIGTH, OVERNGHT, OVERNIGH, OVER NIGHT...
+OVERNIGHT = r"(?:OVE\w*NIGHT|\bOVE\w*[\s-]?NI?(?:GHT|GTH|HGT|HTG|TGH|GH|GT|HT)\b)"
+RE_OVERNIGHT = re.compile(OVERNIGHT)
+RE_OVERNIGHT_CLAVE = re.compile(OVERNIGHT + r"\s*(.*?)\s*TASA", re.S)
 RE_TASA = re.compile(r"TASA\s*([\d.]+)\s*%")
 RE_BCR = re.compile(r"^(BCR\b|TRANS?F\w*\.?\s*(A|DE)?\s*\d{3}\b)")
 RE_COMO_BCR = re.compile(r"\bCOMO\s+BCR\b")
