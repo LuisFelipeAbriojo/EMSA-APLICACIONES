@@ -193,6 +193,17 @@ class Asientos(unittest.TestCase):
         self.assertEqual((pen["cuenta"], pen["debito"], pen["tipo_tr"]), ("BCPSOLONE", 119000, "001"))
         self.assertEqual((usd["cuenta"], usd["credito"], usd["tipo_tr"]), ("BCPUSDONE", 35000, "003"))
 
+    def test_cambio_con_tiro_alto_no_se_confunde_con_la_tasa(self):
+        for glosa in ("CAMBIO DOLARES CON TASA TC 3.4000", "CAMBIO CON TASA TC 3.4000",
+                      "CAMBIO TASA DOLARES T/C 3.4000", "CAMBIO DE MONEDA CON TASA T.C. 3.4000",
+                      "VENTA USD A TASA TC 3.4000", "OPERACION CAMBIO CON TASA 3.4000"):
+            r = correr([mov("BCP$", 1, 12, glosa, haber=35000),
+                        mov("BCP S", 2, 12, glosa, debe=119000)])
+            self.assertEqual([a["descripcion"] for a in r["asientos"]],
+                             ["121226 LA CAMBIO MONEDA TC 3.4000 $35K"], glosa)
+        for otra in ("CAMBIO DE CHEQUE", "CAMBIO DE ACEITE", "COMPRA RSAC BVP245"):
+            self.assertIsNone(tipo_de(otra))
+
     def test_cambio_errado_y_su_reverso_no_se_mezclan_con_el_correcto(self):
         # El banco depositó los soles en BBVA S (error), lo revirtió y luego
         # hizo el cambio bien hacia BCP S.

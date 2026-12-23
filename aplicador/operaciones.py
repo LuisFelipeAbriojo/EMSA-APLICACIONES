@@ -19,8 +19,12 @@ RE_TASA = re.compile(r"TASA\s*([\d.]+)\s*%")
 RE_BCR = re.compile(r"^(BCR\b|TRANS?F\w*\.?\s*(A|DE)?\s*\d{3}\b)")
 RE_COMO_BCR = re.compile(r"\bCOMO\s+BCR\b")
 RE_BANCO_BCR = re.compile(r"\b(?:DEL?|AL|A)\s+([A-Z]+)")
-RE_CAMBIO = re.compile(r"\b(CAMBIO|VENTA|COMPRA)\s+(DE\s+)?D[OÓ]LARES")
-RE_TC = re.compile(r"\bTC\s*([\d.]+\d)")
+# "CAMBIO DOLARES", y también "CAMBIO CON TASA TC 3.40", "CAMBIO MONEDA",
+# "VENTA USD"... CAMBIO solo no basta ("CAMBIO DE CHEQUE").
+RE_CAMBIO = re.compile(
+    r"\b(CAMBIO|VENTA|COMPRA)\s+(DE\s+)?(D[OÓ]LAR|USD\b|US?\$|\$)"
+    r"|\bCAMBIO\b.*(\bD[OÓ]LAR|\bMONEDA|\bUSD\b|\$|\bT[/.]?C\b|\bTASA\s*:?\s*\d)")
+RE_TC = re.compile(r"\bT[/.]?C\.?\s*:?\s*(\d[\d.]*\d)")
 RE_REEMBOLSO = re.compile(r"\bREEMBOL\w*\s+(DE\s+)?CAJA")
 
 TOLERANCIA_COMISION = 100.0  # diferencia máxima salida - entrada en un BCR
