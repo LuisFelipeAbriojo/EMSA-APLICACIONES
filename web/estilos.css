@@ -357,11 +357,19 @@ button.secundario { background: transparent; color: var(--tinta); border-color: 
 .situacion.sin { background: var(--ambar-fondo); color: var(--ambar); }
 .tabla-banco td { vertical-align: top; }
 .tabla-banco td.glosa { white-space: normal; width: 55%; }
-.tabla-banco tr.fuera td:not(:first-child) { opacity: .45; }
+.tabla-banco { user-select: none; cursor: cell; }
+.tabla-banco:focus { outline: none; }
+.tabla-banco:focus-visible { outline: 2px solid var(--azul); outline-offset: 2px; }
+.tabla-banco tr.fuera td:not(.accion) { opacity: .45; }
+.tabla-banco tr.fuera .texto-glosa { text-decoration: line-through; }
+.tabla-banco td.num-fila { width: 34px; text-align: center; color: var(--suave); font-size: 12px; cursor: e-resize; }
+.tabla-banco td.num-fila:hover { background: var(--hover); }
+.tabla-banco td.sel { background: var(--chip); }
+.tabla-banco td.sel-fila { background: var(--azul); color: var(--tinta); }
+.tabla-banco button { cursor: pointer; }
+.ayuda-tabla { margin: 8px 0 0; font-size: 12.5px; }
 .tabla-banco .nota { padding-top: 3px !important; }
-.glosa-editable { width: 100%; min-width: 220px; font: inherit; color: var(--tinta); background: transparent; border: 1px solid transparent; border-radius: 4px; padding: 2px 5px; margin: -3px 0 0 -6px; }
-.glosa-editable:hover { border-color: var(--linea); }
-.glosa-editable:focus { border-color: var(--ac, var(--azul-osc)); background: var(--campo); outline: none; }
+.glosa-editable { width: 100%; min-width: 220px; font: inherit; color: var(--tinta); background: var(--campo); border: 1px solid var(--azul-osc); border-radius: 4px; padding: 2px 5px; margin: -3px 0 -3px -6px; outline: none; user-select: text; }
 .cuenta .cuerpo .tabla-banco th:nth-child(4) { text-align: right; }
 .cuenta .cuerpo .tabla-banco th:nth-child(6) { text-align: left; }
 .pasos ol { margin: 12px 0 6px; padding-left: 22px; font-size: 14px; }

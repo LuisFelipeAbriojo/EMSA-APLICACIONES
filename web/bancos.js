@@ -7,6 +7,13 @@ const leerAsignadas = () => JSON.parse(localStorage.getItem(CLAVE_ASIGNADAS) || 
 let bancosCargados = []; // {nombre, tipo, detalle}
 let numeroArchivo = 0;
 let bancosHechos = new Set();
+// Glosas editadas y filas apagadas a mano, para no perderlas al sumar archivos.
+let bancosEditados = new Map();
+const claveMov = (c, m) => [c.clave, m.fecha, m.glosa, m.debe, m.haber, m.operacion].join("|");
+function recordarMov(c, m, cambio) {
+  Object.assign(m, cambio);
+  bancosEditados.set(claveMov(c, m), { ...bancosEditados.get(claveMov(c, m)), ...cambio });
+}
 
 function estadoBancos(texto, error = false) {
   $("ban-estado").textContent = texto;
@@ -34,6 +41,7 @@ $("ban-limpiar").addEventListener("click", () => {
   pyodide.pyimport("aplicador.web").bancos_limpiar();
   bancosCargados = [];
   bancosHechos = new Set();
+  bancosEditados = new Map();
   for (const id of ["ban-archivos-lista", "ban-resumen", "ban-cuentas"]) $(id).innerHTML = "";
   $("ban-resumen").hidden = $("ban-limpiar").hidden = true;
   prepararBancos();
@@ -107,6 +115,7 @@ function compararBancos() {
     for (const m of c.movs) {
       m.incluir = m.estado === "nuevo";
       m.texto = m.sugerida || m.glosa;
+      Object.assign(m, bancosEditados.get(claveMov(c, m)));
     }
   }
   mostrarBancos(r.cuentas);
@@ -215,6 +224,10 @@ function tarjetaCuenta(c, alCambiar) {
     pasos.appendChild(pasosCuenta(c));
     alCambiar();
   };
+  if (c.movs.some(esDeLaTabla)) {
+    cuerpo.appendChild(el("p", "sub ayuda-tabla",
+      "Selecciona con el mouse como en Excel y copia con Ctrl+C. Doble clic en una glosa para cambiarla."));
+  }
   cuerpo.append(tablaCuenta(c, refrescar), pasos);
 
   const ya = c.movs.filter((m) => m.estado === "ya" && !m.dudoso);
@@ -235,39 +248,174 @@ function tarjetaCuenta(c, alCambiar) {
   return art;
 }
 
+// ------------------------------------------------- tabla estilo Excel
+const esDeLaTabla = (m) => m.estado === "nuevo" || m.dudoso;
+const COLUMNAS_BANCO = ["FECHA", "CONCEPTO", "DEBE", "HABER", "OPERACION"];
+let seleccion = null; // { soltar(): borra la selección de la tabla donde está }
+
 function tablaCuenta(c, alCambiar) {
+  const movs = c.movs.filter(esDeLaTabla);
+  if (!movs.length) return el("p", "vacio", "No hay movimientos nuevos en este archivo.");
   const marco = el("div", "marco-tabla");
   const tabla = el("table", "lineas tabla-banco");
+  tabla.tabIndex = 0;
+  tabla.setAttribute("aria-label", `Movimientos de ${c.empresa} ${c.hoja}`);
   const cab = tabla.createTHead().insertRow();
-  for (const t of ["", "Fecha", "Glosa para la hoja", "Entra (DEBE)", "Sale (HABER)", "N° op."]) cab.appendChild(el("th", "", t));
+  for (const t of ["", "Fecha", "Glosa para la hoja", "Entra (DEBE)", "Sale (HABER)", "N° op.", ""]) cab.appendChild(el("th", "", t));
   const cuerpo = tabla.createTBody();
-  for (const m of c.movs.filter((x) => x.estado === "nuevo" || x.dudoso)) {
-    const tr = cuerpo.insertRow();
-    const tdCheck = el("td");
-    const check = el("input");
-    check.type = "checkbox";
-    check.checked = m.incluir;
-    check.setAttribute("aria-label", `Incluir ${m.glosa}`);
-    const pintar = () => tr.classList.toggle("fuera", !m.incluir);
-    check.addEventListener("change", () => { m.incluir = check.checked; pintar(); alCambiar(); });
-    pintar();
-    tdCheck.appendChild(check);
-    const tdGlosa = el("td", "glosa");
-    const texto = el("input", "glosa-editable");
-    texto.type = "text";
-    texto.value = m.texto;
-    texto.setAttribute("aria-label", "Glosa para la hoja");
-    texto.addEventListener("input", () => { m.texto = texto.value; });
-    tdGlosa.appendChild(texto);
-    const notas = [];
-    if (m.sugerida) {
-      notas.push(`Banco: ${m.glosa}`, m.por === "pendiente"
-        ? `estaba pendiente en la fila ${m.pendiente.fila}` : "parece un traspaso entre tus cuentas");
+  let ancla = null, punta = null; // esquinas de la selección: [fila, columna]
+  let arrastrando = false, porFilas = false;
+
+  // --- selección
+  const rango = () => ancla && {
+    f0: Math.min(ancla[0], punta[0]), f1: Math.max(ancla[0], punta[0]),
+    c0: Math.min(ancla[1], punta[1]), c1: Math.max(ancla[1], punta[1]),
+  };
+  const pintarSeleccion = () => {
+    const s = rango();
+    [...cuerpo.rows].forEach((tr, f) => {
+      const enFila = s && f >= s.f0 && f <= s.f1;
+      tr.cells[0].classList.toggle("sel-fila", !!enFila);
+      for (let k = 0; k < COLUMNAS_BANCO.length; k++) {
+        tr.cells[k + 1].classList.toggle("sel", !!enFila && k >= s.c0 && k <= s.c1);
+      }
+    });
+  };
+  const soltar = () => { ancla = punta = null; pintarSeleccion(); };
+  const mia = { soltar };
+  const seleccionar = (desde, hasta) => {
+    if (seleccion && seleccion !== mia) seleccion.soltar();
+    seleccion = mia;
+    ancla = desde;
+    punta = hasta;
+    pintarSeleccion();
+  };
+  const ultimaCol = COLUMNAS_BANCO.length - 1;
+  const lugar = (nodo) => {
+    const td = nodo.closest?.("tbody td");
+    if (!td || !tabla.contains(td)) return null;
+    return [td.parentNode.sectionRowIndex, td.cellIndex - 1];
+  };
+  tabla.addEventListener("mousedown", (e) => {
+    if (e.button !== 0 || e.target.closest("button, input")) return;
+    const l = lugar(e.target);
+    if (!l || l[1] > ultimaCol) return;
+    e.preventDefault(); // sin la selección de texto del navegador
+    tabla.focus({ preventScroll: true });
+    porFilas = l[1] < 0; // desde el número de fila se toman filas enteras
+    const inicio = e.shiftKey && ancla ? ancla : [l[0], porFilas ? 0 : l[1]];
+    seleccionar(inicio, [l[0], porFilas ? ultimaCol : l[1]]);
+    arrastrando = true;
+    document.addEventListener("mouseup", () => { arrastrando = false; }, { once: true });
+  });
+  tabla.addEventListener("mouseover", (e) => {
+    if (!arrastrando) return;
+    const l = lugar(e.target);
+    if (l) seleccionar(ancla, [l[0], porFilas ? ultimaCol : Math.min(ultimaCol, Math.max(0, l[1]))]);
+  });
+
+  // --- copiar lo seleccionado, con las glosas ya cambiadas
+  tabla.addEventListener("copy", (e) => {
+    const s = rango();
+    if (!s || e.target.closest("input")) return;
+    e.preventDefault();
+    const marcadas = movs.slice(s.f0, s.f1 + 1);
+    const encendidas = marcadas.filter((m) => m.incluir);
+    const lista = encendidas.length ? encendidas : marcadas;
+    let columnas = COLUMNAS_BANCO.slice(s.c0, s.c1 + 1);
+    // Entre HABER y el N° de operación está el SALDO: juntos lo pisarían.
+    const sinOperacion = columnas.length > 1 && columnas.includes("OPERACION") && !operacionEnMedio(c);
+    if (sinOperacion) columnas = columnas.filter((x) => x !== "OPERACION");
+    e.clipboardData.setData("text/plain", filasParaPegar(c, lista, columnas));
+    const desdeInicio = lista[0] === elegidos(c)[0] && !c.posterior;
+    const avisos = [`Copiado: ${lista.length} ${lista.length === 1 ? "fila" : "filas"}`
+      + (desdeInicio ? `, pega en ${letraColumna(columnaInicial(c, columnas))}${c.ultima_fila + 1}` : "")];
+    if (lista.length < marcadas.length) avisos.push("las quitadas no se copiaron");
+    if (sinOperacion) avisos.push("el N° op. se copia aparte para no pisar el SALDO");
+    avisar(`${avisos.join(" · ")}.`);
+  });
+
+  // --- teclado
+  tabla.addEventListener("keydown", (e) => {
+    if (e.target.closest("input, button")) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+      e.preventDefault();
+      seleccionar([0, 0], [movs.length - 1, ultimaCol]);
+      return;
     }
-    if (notas.length) {
-      const nota = el("div", "detalle", `${notas.join(" · ")} `);
+    const mover = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
+    if (mover) {
+      e.preventDefault();
+      const base = punta || [0, 0];
+      const a = punta ? [Math.min(movs.length - 1, Math.max(0, base[0] + mover[0])),
+        Math.min(ultimaCol, Math.max(0, base[1] + mover[1]))] : base;
+      seleccionar(e.shiftKey && ancla ? ancla : a, a);
+      cuerpo.rows[a[0]].scrollIntoView({ block: "nearest" });
+    } else if (e.key === "Escape") soltar();
+    else if ((e.key === "F2" || e.key === "Enter") && punta) { e.preventDefault(); editar(punta[0]); }
+    else if (e.key === "Delete" && ancla) {
+      e.preventDefault();
+      const s = rango();
+      const lista = movs.slice(s.f0, s.f1 + 1);
+      const incluir = !lista.some((m) => m.incluir);
+      for (const m of lista) recordarMov(c, m, { incluir });
+      pintarFilas();
+      alCambiar();
+    }
+  });
+
+  // --- edición de la glosa
+  const editar = (f) => {
+    const m = movs[f], celda = cuerpo.rows[f].querySelector(".texto-glosa");
+    const entrada = el("input", "glosa-editable");
+    entrada.type = "text";
+    entrada.value = m.texto;
+    entrada.setAttribute("aria-label", "Glosa para la hoja");
+    let listo = false;
+    const cerrar = (guardar) => {
+      if (listo) return;
+      listo = true;
+      if (guardar && entrada.value.trim()) recordarMov(c, m, { texto: entrada.value.trim() });
+      entrada.replaceWith(celda);
+      celda.textContent = m.texto;
+    };
+    entrada.addEventListener("blur", () => cerrar(true));
+    entrada.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      cerrar(e.key === "Enter");
+      tabla.focus({ preventScroll: true });
+    });
+    celda.replaceWith(entrada);
+    entrada.focus();
+    entrada.select();
+  };
+  tabla.addEventListener("dblclick", (e) => {
+    const l = lugar(e.target);
+    if (l && l[1] === COLUMNAS_BANCO.indexOf("CONCEPTO") && !e.target.closest("button, input")) editar(l[0]);
+  });
+
+  const pintarFilas = () => movs.forEach((m, f) => {
+    const tr = cuerpo.rows[f];
+    tr.classList.toggle("fuera", !m.incluir);
+    tr.querySelector(".apagar").textContent = m.incluir ? "Quitar" : "Incluir";
+  });
+  movs.forEach((m, f) => {
+    const tr = cuerpo.insertRow();
+    const numero = el("td", "num-fila", `${f + 1}`);
+    numero.title = "Seleccionar la fila entera";
+    const tdGlosa = el("td", "glosa");
+    const texto = el("span", "texto-glosa", m.texto);
+    tdGlosa.appendChild(texto);
+    if (m.sugerida) {
+      const nota = el("div", "detalle", `Banco: ${m.glosa} · ${m.por === "pendiente"
+        ? `estaba pendiente en la fila ${m.pendiente.fila}` : "parece un traspaso entre tus cuentas"} `);
       const volver = el("button", "mini", "Usar la del banco");
-      volver.addEventListener("click", () => { m.texto = texto.value = m.glosa; });
+      volver.addEventListener("click", () => {
+        recordarMov(c, m, { texto: m.glosa });
+        texto.textContent = m.texto;
+      });
       nota.appendChild(volver);
       tdGlosa.appendChild(nota);
     }
@@ -276,11 +424,20 @@ function tablaCuenta(c, alCambiar) {
         ? "El saldo solo cuadra sin este movimiento: puede que ya esté sumado en otra fila. Revísalo."
         : `¿Ya está? Se parece a la fila ${m.fila}, del ${m.fecha_hoja}: ${m.concepto_hoja}`));
     }
-    tr.append(tdCheck, el("td", "", m.fecha), tdGlosa,
+    const accion = el("td", "accion");
+    const apagar = el("button", "mini apagar");
+    apagar.title = "Una fila quitada no se copia ni cuenta para el saldo";
+    apagar.addEventListener("click", () => {
+      recordarMov(c, m, { incluir: !m.incluir });
+      pintarFilas();
+      alCambiar();
+    });
+    accion.appendChild(apagar);
+    tr.append(numero, el("td", "", m.fecha), tdGlosa,
       el("td", "num", m.debe ? formatoMonto.format(m.debe) : ""),
-      el("td", "num", m.haber ? formatoMonto.format(m.haber) : ""), el("td", "", m.operacion));
-  }
-  if (!cuerpo.rows.length) return el("p", "vacio", "No hay movimientos nuevos en este archivo.");
+      el("td", "num", m.haber ? formatoMonto.format(m.haber) : ""), el("td", "", m.operacion), accion);
+  });
+  pintarFilas();
   marco.appendChild(tabla);
   return marco;
 }
@@ -288,16 +445,25 @@ function tablaCuenta(c, alCambiar) {
 // Un texto que empieza con estos signos se pegaría como fórmula.
 const celdaSegura = (t) => { const x = String(t).replace(/\s+/g, " ").trim(); return /^[=+@-]/.test(x) ? `'${x}` : x; };
 
-function filasParaPegar(c) {
-  const { FECHA, CONCEPTO, DEBE, HABER } = c.columnas;
-  const ini = Math.min(FECHA, CONCEPTO, DEBE, HABER), fin = Math.max(FECHA, CONCEPTO, DEBE, HABER);
-  return elegidos(c).map((m) => {
+const operacionEnMedio = (c) => c.col_op != null
+  && c.col_op < Math.max(c.columnas.HABER, c.columnas.DEBE);
+const columnaHoja = (c, nombre) => (nombre === "OPERACION" ? c.col_op : c.columnas[nombre]);
+const columnaInicial = (c, columnas) => Math.min(...columnas.map((x) => columnaHoja(c, x) ?? Infinity));
+
+// Filas separadas por tabulaciones, con las columnas en el orden de la hoja
+// (y vacías las que la hoja tenga en medio).
+function filasParaPegar(c, lista = elegidos(c), pedidas = null) {
+  const columnas = pedidas || ["FECHA", "CONCEPTO", "DEBE", "HABER", ...(operacionEnMedio(c) ? ["OPERACION"] : [])];
+  const valor = {
+    FECHA: (m) => m.fecha, CONCEPTO: (m) => celdaSegura(m.texto), OPERACION: (m) => m.operacion,
+    DEBE: (m) => (m.debe ? m.debe.toFixed(2) : ""), HABER: (m) => (m.haber ? m.haber.toFixed(2) : ""),
+  };
+  if (columnas.length === 1) return lista.map(valor[columnas[0]]).join("\n");
+  const lugares = columnas.map((x) => columnaHoja(c, x));
+  const ini = Math.min(...lugares), fin = Math.max(...lugares);
+  return lista.map((m) => {
     const fila = Array(fin - ini + 1).fill("");
-    fila[FECHA - ini] = m.fecha;
-    fila[CONCEPTO - ini] = celdaSegura(m.texto);
-    fila[DEBE - ini] = m.debe ? m.debe.toFixed(2) : "";
-    fila[HABER - ini] = m.haber ? m.haber.toFixed(2) : "";
-    if (c.col_op != null && c.col_op > ini && c.col_op < fin) fila[c.col_op - ini] = m.operacion;
+    columnas.forEach((x, k) => { fila[lugares[k] - ini] = valor[x](m); });
     return fila.join("\t");
   }).join("\n");
 }
@@ -318,7 +484,7 @@ function pasosCuenta(c) {
   }
   // Se deja al menos una fila vacía encima de la línea roja.
   const insertar = Math.max(0, lista.length - c.libres + 1);
-  const ini = Math.min(...["FECHA", "CONCEPTO", "DEBE", "HABER"].map((k) => c.columnas[k]));
+  const ini = columnaInicial(c, ["FECHA", "CONCEPTO", "DEBE", "HABER"]);
   const primera = c.ultima_fila + 1;
   const ol = el("ol");
   const paso = (texto, ...extra) => { const li = el("li", "", `${texto} `); li.append(...extra); ol.appendChild(li); };
@@ -328,13 +494,13 @@ function pasosCuenta(c) {
       ? `En la hoja ${c.hoja}, inserta ${filas} encima de la fila ${c.linea} (la de la línea roja).`
       : `En la hoja ${c.hoja}, inserta ${filas} debajo de la fila ${c.linea} y baja la línea roja hasta la última.`);
   }
-  const copiarFilas = el("button", "copiar-filas", `Copiar ${lista.length} ${lista.length === 1 ? "fila" : "filas"}`);
+  const copiarFilas = el("button", "copiar-filas", `Copiar ${lista.length === 1 ? "la fila" : `las ${lista.length} filas`}`);
   copiarFilas.addEventListener("click", async () => {
     await copiar(filasParaPegar(c));
     avisar(`Copiado: pega en ${letraColumna(ini)}${primera}.`);
   });
   paso(`Pega en la celda ${letraColumna(ini)}${primera} de la hoja ${c.hoja}.`, copiarFilas);
-  if (c.col_op != null && c.col_op > Math.max(c.columnas.HABER, c.columnas.DEBE)) {
+  if (c.col_op != null && !operacionEnMedio(c)) {
     const copiarOp = el("button", "mini", "Copiar N° de operación");
     copiarOp.addEventListener("click", () => copiar(lista.map((m) => m.operacion).join("\n")));
     paso(`Opcional: los números de operación van en ${letraColumna(c.col_op)}${primera}.`, copiarOp);

@@ -82,6 +82,10 @@ históricos) y del BBVA (`ci00_excel`) y los Excel de las empresas. La app:
 - da las filas para copiar y los pasos: cuántas insertar, dónde pegar y qué
   saldo tiene que salir.
 
+La tabla se usa como Excel: se selecciona con el mouse (o Mayús y flechas), se
+copia con Ctrl+C, doble clic cambia una glosa y Supr quita filas. Al copiar van
+las glosas cambiadas; el N° de operación va aparte para no pisar el SALDO.
+
 No escribe en ningún archivo. El ITF de un abono del BBVA va en su misma fila
 y el de un cargo, en una fila aparte.
 
