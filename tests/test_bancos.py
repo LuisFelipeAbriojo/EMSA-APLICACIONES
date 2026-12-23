@@ -178,11 +178,13 @@ class Comparacion(unittest.TestCase):
         m, = r["movs"]
         self.assertEqual((m["estado"], m["pendiente"]["fila"], m["sugerida"]), ("nuevo", 9, "LOTE PROV TLC 1"))
 
-    def test_glosa_de_los_lotes(self):
+    def test_glosa_de_lotes_y_haberes(self):
         casos = {("LOTE", "PROV TLC 6884"): "LOTE PROV TLC 6884",
                  ("LOTE DEVOLUCIONES", "PROV TLC 12"): "LOTE DEVOLUCIONES PROV TLC 12",
                  ("LOTE / PROV TLC 12", "PROV TLC 12"): "LOTE / PROV TLC 12",
                  ("COMPRA RMSA", "PROV TLC 12"): "COMPRA RMSA",
+                 ("PLANILLA - QUINCENA", "HABER TLC 1234"): "PLANILLA - QUINCENA / HABER TLC 1234",
+                 ("HABER TLC 1234 / PLANILLA", "HABER TLC 1234"): "HABER TLC 1234 / PLANILLA",
                  ("LOTE", "CASH BBVA.PAP"): "LOTE"}
         for (concepto, glosa), queda in casos.items():
             self.assertEqual(b._glosa_pendiente(concepto, glosa), queda)
