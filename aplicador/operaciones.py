@@ -11,6 +11,10 @@ from .modelos import Asiento, Linea, Movimiento
 OVERNIGHT = r"(?:OVE\w*NIGHT|\bOVE\w*[\s-]?NI?(?:GHT|GTH|HGT|HTG|TGH|GH|GT|HT)\b)"
 RE_OVERNIGHT = re.compile(OVERNIGHT)
 RE_OVERNIGHT_CLAVE = re.compile(OVERNIGHT + r"\s*(.*?)\s*TASA", re.S)
+# Red de seguridad: empieza con O y trae "TASA 4.17", se escriba como se escriba.
+# Se exige el número porque TASA también es el prefijo de lote de TIRO ALTO.
+RE_O_CON_TASA = re.compile(r"^\s*O.*\bTASA\s*:?\s*\d")
+RE_O_CLAVE = re.compile(r"^\s*O.*?\b(DEL?\s+\d.*?)\s*TASA")
 RE_TASA = re.compile(r"TASA\s*([\d.]+)\s*%")
 RE_BCR = re.compile(r"^(BCR\b|TRANS?F\w*\.?\s*(A|DE)?\s*\d{3}\b)")
 RE_COMO_BCR = re.compile(r"\bCOMO\s+BCR\b")
@@ -35,6 +39,8 @@ def tipo_de(concepto: str) -> str | None:
         return "REEMBOLSO"
     if RE_BCR.search(texto):
         return "BCR"
+    if RE_O_CON_TASA.search(texto):
+        return "OVERNIGHT"
     return None
 
 
@@ -271,7 +277,8 @@ def _origen(*movs, referencia: bool = False) -> list[dict]:
 
 # --------------------------------------------------------------- OVERNIGHT
 def _clave_overnight(concepto: str) -> str:
-    encontrado = RE_OVERNIGHT_CLAVE.search(concepto.upper())
+    texto = concepto.upper()
+    encontrado = RE_OVERNIGHT_CLAVE.search(texto) or RE_O_CLAVE.search(texto)
     return " ".join(encontrado.group(1).split()) if encontrado else ""
 
 

@@ -157,7 +157,8 @@ class Asientos(unittest.TestCase):
                           ("BCPSOLONE", 350039.07, None)])
 
     def test_overnight_con_errores_de_tipeo(self):
-        for mal in ("OVERNIGTH", "OVERNGHT", "OVERNIGH", "OVERNIGT", "OVER NIGHT", "OVER-NIGTH"):
+        for mal in ("OVERNIGTH", "OVERNGHT", "OVERNIGH", "OVERNIGT", "OVER NIGHT", "OVER-NIGTH",
+                    "O/N", "OVNERIGHT", "OBERNAIT", "OVERNITE"):
             r = correr([
                 mov("BCP S", 1, 18, f"{mal} DEL 18 AL 21 TASA 4.17% PLAZO 3D", haber=150000),
                 mov("BCP S", 2, 21, "OVERNIGHT DEL 18 AL 21 TASA 4.17% PLAZO 3D", debe=150051.08),
@@ -165,8 +166,10 @@ class Asientos(unittest.TestCase):
             self.assertEqual([(a["descripcion"], a["avisos"]) for a in r["asientos"]],
                              [("181226 LA CARGO OVERNIGHT 4.17% S/150K", []),
                               ("211226 LA ABONO OVERNIGHT 4.17% S/150K", [])], mal)
-        for otra in ("OVERHAUL MOTOR", "PAGO OVEN", "GOVERNANCE NIGERIA"):
+        for otra in ("OVERHAUL MOTOR", "PAGO OVEN", "GOVERNANCE NIGERIA",
+                     "OPERACION TASA-4451", "OTROS CARGOS", "PRESTAMO TASA 8%"):
             self.assertIsNone(tipo_de(otra))
+        self.assertEqual(tipo_de("OPERAC. CAMBIO DOLARES TASA 3.40"), "CAMBIO")
 
     def test_abono_usa_cargo_del_mes_anterior_ya_aplicado(self):
         r = correr([
