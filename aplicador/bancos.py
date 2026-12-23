@@ -467,18 +467,20 @@ def comparar(cuenta: Cuenta, hoja: dict) -> dict:
 # ---------------------------------------------------------- glosas sugeridas
 RE_TRANSFERENCIA = re.compile(r"TRANSF|TRAN\.|^TIN\d|^DE |^A \d|INTERBANC")
 RE_LOTE = re.compile(r"\bLOTE\b")
-RE_HABER = re.compile(r"\bHABER(ES)?\s+TLC\s*\d+")
+RE_HABER = re.compile(r"\b(HABER(ES)?|CTS)\s+TLC\s*\d+")
 RE_TLC = re.compile(r"\bTLC\s*\d+")
 RE_NUM_CCE = re.compile(r"CCE\s+(\d+)")
 
 
 def _glosa_pendiente(concepto: str, glosa: str) -> str:
-    """La glosa que ya tenía el pendiente. En los lotes y haberes del BCP va
-    junto a la del banco, que trae el número: "LOTE PROV TLC 6884",
+    """La glosa que ya tenía el pendiente. En los lotes, haberes y CTS del
+    BCP va junto a la del banco, que trae el número: "LOTE PROV TLC 6884",
     "PLANILLA / HABER TLC 1234"."""
     if RE_TLC.search(_norm(concepto)):
         return concepto  # ya trae el número
     if RE_HABER.search(_norm(glosa)):
+        if _norm(glosa).startswith(_norm(concepto) + " "):
+            return glosa  # "CTS" y "CTS TLC 12": no se repite
         return f"{concepto} / {glosa}"
     if RE_LOTE.search(_norm(concepto)) and RE_TLC.search(_norm(glosa)):
         return f"{concepto} {glosa}"

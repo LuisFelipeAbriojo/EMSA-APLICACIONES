@@ -93,7 +93,7 @@ se mueve al pegar. La otra opción inserta solo lo nuevo en su sitio. En el BBVA
 va lo nuevo al final, por número de movimiento.
 
 A los lotes del BCP se les agrega la glosa del banco: `LOTE PROV TLC 6884`.
-Y a los haberes: `PLANILLA / HABER TLC 1234`.
+Y a los haberes y CTS: `PLANILLA / HABER TLC 1234`.
 
 No escribe en ningún archivo. El ITF de un abono del BBVA va en su misma fila
 y el de un cargo, en una fila aparte.

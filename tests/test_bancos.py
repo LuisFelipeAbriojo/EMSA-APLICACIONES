@@ -185,6 +185,8 @@ class Comparacion(unittest.TestCase):
                  ("COMPRA RMSA", "PROV TLC 12"): "COMPRA RMSA",
                  ("PLANILLA - QUINCENA", "HABER TLC 1234"): "PLANILLA - QUINCENA / HABER TLC 1234",
                  ("HABER TLC 1234 / PLANILLA", "HABER TLC 1234"): "HABER TLC 1234 / PLANILLA",
+                 ("DEPOSITO NOVIEMBRE", "CTS TLC 55"): "DEPOSITO NOVIEMBRE / CTS TLC 55",
+                 ("CTS", "CTS TLC 55"): "CTS TLC 55",
                  ("LOTE", "CASH BBVA.PAP"): "LOTE"}
         for (concepto, glosa), queda in casos.items():
             self.assertEqual(b._glosa_pendiente(concepto, glosa), queda)
