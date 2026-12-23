@@ -1,0 +1,518 @@
+"""Actualizar bancos: qué movimientos del banco faltan en las hojas.
+
+Lee lo que se descarga del BCP (últimos movimientos e históricos) y del BBVA
+(ci00_excel, que en realidad es una página HTML), busca la hoja de cada cuenta
+por el número que está arriba en la propia hoja y separa lo que ya está de lo
+nuevo.
+
+En cada hoja, una línea roja divide lo real (arriba) de lo pendiente o futuro
+(abajo). Lo nuevo va encima de la línea; el saldo de la línea es el que tiene
+que coincidir con el del banco.
+"""
+
+import re
+from collections import Counter
+from dataclasses import dataclass, field
+from datetime import date
+from html.parser import HTMLParser
+from itertools import combinations
+
+from .lector import ALIAS, ENCABEZADOS, OBLIGATORIOS, SERIAL_MAX, SERIAL_MIN, _numero, _texto
+from .xlsx import Libro, serial_a_fecha
+
+DIAS_FECHA_DISTINTA = 5  # la hoja puede tener otra fecha que el banco
+DIAS_PENDIENTE = 20
+TOLERANCIA_COMISION = 100.0
+CENTAVOS = 0.05  # redondeos que se arrastran en las hojas
+MAX_DUDOSOS = 12  # para probar combinaciones contra el saldo
+
+
+@dataclass
+class MovBanco:
+    fecha: date
+    glosa: str
+    debe: float  # entra
+    haber: float  # sale (en un abono del BBVA, su ITF)
+    operacion: str = ""
+
+    @property
+    def entra(self) -> bool:
+        return self.debe > 0
+
+    @property
+    def monto(self) -> float:
+        return self.debe or self.haber
+
+    @property
+    def neto(self) -> float:
+        return round(self.debe - self.haber, 2)
+
+
+@dataclass
+class Cuenta:
+    banco: str
+    numero: str
+    empresa: str
+    moneda: str  # USD o PEN
+    saldo: float | None
+    movs: list[MovBanco]
+    archivos: list[str] = field(default_factory=list)
+
+
+@dataclass
+class FilaHoja:
+    fila: int
+    fecha: date | None
+    concepto: str
+    debe: float
+    haber: float
+    saldo: float | None
+
+    entra = MovBanco.entra
+    monto = MovBanco.monto
+
+
+def _digitos(texto) -> str:
+    return re.sub(r"\D", "", str(texto))
+
+
+def _norm(texto: str) -> str:
+    return " ".join(texto.upper().split())
+
+
+def _fecha(valor) -> date | None:
+    if isinstance(valor, float) and SERIAL_MIN < valor < SERIAL_MAX:
+        return serial_a_fecha(valor).date()
+    m = re.fullmatch(r"\s*(\d{1,2})/(\d{1,2})/(\d{4})\s*", str(valor or ""))
+    try:
+        return date(int(m[3]), int(m[2]), int(m[1])) if m else None
+    except ValueError:
+        return None
+
+
+def _importe(texto) -> float | None:
+    if isinstance(texto, float):
+        return round(texto, 2)
+    limpio = re.sub(r"[,\s]", "", str(texto or ""))
+    try:
+        return round(float(limpio), 2)
+    except ValueError:
+        return None
+
+
+# ------------------------------------------------------- archivos del banco
+def leer_banco(ruta: str) -> Cuenta | None:
+    """La cuenta de un archivo descargado del banco, o None si no es uno."""
+    with open(ruta, "rb") as f:
+        inicio = f.read(4)
+    if inicio[:2] == b"PK":
+        return _leer_bcp(ruta)
+    with open(ruta, "rb") as f:
+        return _leer_bbva(f.read().decode("latin-1"))
+
+
+def _leer_bcp(ruta: str) -> Cuenta | None:
+    libro = Libro(ruta)
+    try:
+        if len(libro.hojas) != 1:
+            return None
+        filas = {}
+        for n, celdas in libro.filas(libro.hojas[0]):
+            if n == 1 and _texto(celdas.get(0, ("",))[0]) != "CUENTA":
+                return None
+            filas[n] = {c: v for c, (v, _) in celdas.items()}
+    finally:
+        libro.close()
+    cab = next((n for n in sorted(filas) if _texto(filas[n].get(0)) == "FECHA"
+                and _texto(filas[n].get(3)) == "MONTO"), None)
+    if cab is None:
+        return None
+    titulos = {_texto(v): c for c, v in filas[cab].items()}
+    historico = "SALDO" in titulos
+    col_op = next((c for t, c in titulos.items()
+                   if "OPERACI" in t and re.search(r"N[º°]|MERO", t)), None)
+    movs = []
+    for n in sorted(k for k in filas if k > cab):
+        f = filas[n]
+        fecha, monto = _fecha(f.get(0)), _importe(f.get(3))
+        if fecha is None or not monto:
+            continue
+        movs.append(MovBanco(fecha, " ".join(str(f.get(2) or "").split()),
+                             monto if monto > 0 else 0.0, -monto if monto < 0 else 0.0,
+                             str(f.get(col_op) or "").strip()))
+    if historico:  # el más reciente va primero
+        saldo = _importe(filas.get(cab + 1, {}).get(titulos["SALDO"]))
+    else:
+        saldo = _importe(filas.get(cab - 2, {}).get(3))
+    # Dentro de cada día, lo que entra y luego lo que sale, de mayor a menor.
+    movs.sort(key=lambda m: (m.fecha, not m.entra, -m.monto))
+    numero, _, empresa = str(filas[1].get(1, "")).partition(" - ")
+    return Cuenta("BCP", _digitos(numero), empresa.strip(),
+                  _moneda(filas.get(2, {}).get(1)), saldo, movs)
+
+
+def _moneda(texto) -> str:
+    return "PEN" if _texto(texto).startswith("SOL") else "USD"
+
+
+class _Celdas(HTMLParser):
+    """Filas de las tablas y títulos de la página del BBVA."""
+
+    def __init__(self):
+        super().__init__()
+        self.filas, self.titulos, self._dentro = [], [], None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "tr":
+            self.filas.append([])
+        elif tag in ("td", "th") and self.filas:
+            self.filas[-1].append("")
+            self._dentro = self.filas[-1]
+        elif tag == "h2":
+            self.titulos.append("")
+            self._dentro = self.titulos
+
+    def handle_endtag(self, tag):
+        if tag in ("td", "th", "h2"):
+            self._dentro = None
+
+    def handle_data(self, data):
+        if self._dentro:
+            self._dentro[-1] += data
+
+
+def _leer_bbva(html: str) -> Cuenta | None:
+    p = _Celdas()
+    p.feed(html)
+    filas = [[" ".join(c.split()) for c in f] for f in p.filas]
+    titulos = [" ".join(t.split()) for t in p.titulos]
+    cab = next((i for i, f in enumerate(filas) if f and f[0].startswith("F.Operac")), None)
+    numero = next((f[0].partition(":")[2] for f in filas
+                   if f and "de la Cuenta:" in f[0]), "")
+    if cab is None or not numero:
+        return None
+    resumen = next((i for i, f in enumerate(filas) if f and f[0] == "Saldo Contable"), None)
+    saldo, moneda = None, ""
+    if resumen is not None and resumen + 1 < len(filas):
+        saldo, moneda = _importe(filas[resumen + 1][0]), filas[resumen + 1][2]
+    leidos = []
+    for f in filas[cab + 1:]:
+        if len(f) < 6 or not f[5].isdigit():
+            continue
+        fecha, importe, itf = _fecha(f[0]), _importe(f[3]), abs(_importe(f[4]) or 0)
+        if fecha is None or not importe:
+            continue
+        leidos.append((int(f[5]), f[2], fecha, importe, itf))
+    movs = []
+    for num, glosa, fecha, importe, itf in sorted(leidos, key=lambda x: x[0]):
+        if importe > 0:  # el ITF de un abono va en su misma fila
+            movs.append(MovBanco(fecha, glosa, importe, itf, str(num)))
+            continue
+        movs.append(MovBanco(fecha, glosa, 0.0, -importe, str(num)))
+        if itf:
+            movs.append(MovBanco(fecha, "ITF", 0.0, itf, str(num)))
+    empresa = titulos[1] if len(titulos) > 1 else ""
+    return Cuenta("BBVA", _digitos(numero.partition(" - ")[0]), empresa,
+                  _moneda(moneda), saldo, movs)
+
+
+def juntar(cuentas: list[Cuenta]) -> list[Cuenta]:
+    """Une los archivos repetidos de una misma cuenta sin duplicar movimientos."""
+    por_cuenta: dict[tuple[str, str], Cuenta] = {}
+    for c in cuentas:
+        clave = (c.banco, c.numero)
+        otra = por_cuenta.get(clave)
+        if otra is None:
+            por_cuenta[clave] = c
+            continue
+        def ultima(x):
+            return max((m.fecha for m in x.movs), default=date.min)
+        base, extra = (c, otra) if ultima(c) > ultima(otra) else (otra, c)
+        def firma(m):
+            return (m.fecha, m.debe, m.haber, _norm(m.glosa))
+        ya = Counter(firma(m) for m in base.movs)
+        nuevos = []
+        for m in extra.movs:
+            if ya[firma(m)]:
+                ya[firma(m)] -= 1
+            else:
+                nuevos.append(m)
+        base.movs += nuevos
+        if c.banco == "BBVA":
+            base.movs.sort(key=lambda m: int(m.operacion or 0))
+        else:
+            base.movs.sort(key=lambda m: (m.fecha, not m.entra, -m.monto))
+        base.archivos = otra.archivos + c.archivos
+        por_cuenta[clave] = base
+    return list(por_cuenta.values())
+
+
+# ------------------------------------------------------ hojas de la empresa
+def numero_de_hoja(libro: Libro, hoja: str) -> str:
+    """Los dígitos de las primeras filas, donde está el número de cuenta."""
+    textos = []
+    for n, celdas in libro.filas(hoja):
+        if n > 12:
+            break
+        for v, _ in celdas.values():
+            if v is not None:
+                textos.append(_digitos(int(v) if isinstance(v, float) else v))
+        if OBLIGATORIOS <= {ALIAS.get(_texto(v), _texto(v)) for v, _ in celdas.values()}:
+            break
+    return "|".join(textos)
+
+
+def _es_la_cuenta(numero: str, digitos: str) -> bool:
+    """El BBVA escribe la cuenta con dos dígitos de control en medio en unos
+    sitios (20 dígitos) y sin ellos en otros (18)."""
+    if len(numero) < 8:
+        return False
+    if numero in digitos:
+        return True
+    return len(numero) == 18 and bool(
+        re.search(rf"{numero[:8]}\d\d{numero[8:]}", digitos))
+
+
+def leer_hoja_banco(libro: Libro, hoja: str) -> dict | None:
+    """Filas de la hoja, sus columnas y dónde está la línea roja."""
+    columnas, filas, saldo_fila = None, [], {}
+    col_op = None
+    for n, celdas in libro.filas(hoja):
+        if columnas is None:
+            if n > 20:
+                return None
+            halladas = {}
+            for col, (v, _) in sorted(celdas.items()):
+                titulo = ALIAS.get(_texto(v), _texto(v))
+                if titulo in ENCABEZADOS:
+                    halladas.setdefault(titulo, col)
+                elif re.match(r"N(RO|[°º])?\.?\s*OP", titulo):
+                    col_op = col
+            if OBLIGATORIOS <= halladas.keys():
+                columnas = halladas
+            continue
+
+        def valor(titulo):
+            return celdas.get(columnas.get(titulo, -1), (None, None))[0]
+        saldo = valor("SALDO")
+        if isinstance(saldo, float):
+            saldo_fila[n] = round(saldo, 2)
+        debe, haber = _numero(valor("DEBE")), _numero(valor("HABER"))
+        concepto = " ".join(str(valor("CONCEPTO") or "").split())
+        if debe or haber or concepto or valor("FECHA") not in (None, ""):
+            filas.append(FilaHoja(n, _fecha(valor("FECHA")), concepto, debe, haber,
+                                  saldo_fila.get(n)))
+    if columnas is None:
+        return None
+    lineas = libro.lineas_rojas(hoja)
+    return {"columnas": columnas, "col_op": col_op, "filas": filas,
+            "linea": lineas[-1] if lineas else None, "saldos": saldo_fila}
+
+
+# -------------------------------------------------------------- comparación
+def _emparejar(movs, filas):
+    """Movimientos que ya están: mismo día, lado y monto (primero, además, la
+    misma glosa). Devuelve {índice del movimiento: fila}, y los que solo
+    coinciden con otra fecha cercana."""
+    libres = {f.fila: f for f in filas if f.monto and f.fecha}
+    pares, otra_fecha = {}, {}
+
+    def buscar(destino, condicion, orden=lambda m, f: 0):
+        for i, m in enumerate(movs):
+            if i in pares or i in otra_fecha:
+                continue
+            opciones = [f for f in libres.values() if f.entra == m.entra
+                        and abs(f.monto - m.monto) < 0.005 and condicion(m, f)]
+            if opciones:
+                f = min(opciones, key=lambda f: (orden(m, f), f.fila))
+                destino[i] = f
+                del libres[f.fila]
+    buscar(pares, lambda m, f: f.fecha == m.fecha and _norm(f.concepto) == _norm(m.glosa))
+    buscar(pares, lambda m, f: f.fecha == m.fecha)
+    buscar(otra_fecha, lambda m, f: abs((f.fecha - m.fecha).days) <= DIAS_FECHA_DISTINTA,
+           lambda m, f: (_norm(f.concepto) != _norm(m.glosa), abs((f.fecha - m.fecha).days)))
+    return pares, otra_fecha, libres
+
+
+def _resolver_dudosos(movs, dudosos: list[int], falta: float) -> tuple[set[int], bool]:
+    """Cuáles de los dudosos son nuevos, según el saldo: `falta` es lo que
+    tendrían que sumar. Devuelve la combinación que más se acerca y si es segura
+    (cuadra, y es la única que cuadra)."""
+    if len(dudosos) > MAX_DUDOSOS:
+        return set(), False
+    opciones = []
+    for n in range(len(dudosos) + 1):
+        for combo in combinations(dudosos, n):
+            resto = abs(sum(movs[i].neto for i in combo) - falta)
+            firma = tuple(sorted((movs[i].fecha, movs[i].neto, movs[i].glosa) for i in combo))
+            opciones.append((round(resto, 2), n, firma, combo))
+    mejor = min(opciones, key=lambda o: o[:2])
+    # Dos movimientos idénticos son intercambiables: no cuentan como otra opción.
+    exactas = {o[2] for o in opciones if o[0] <= CENTAVOS}
+    return set(mejor[3]), len(exactas) == 1
+
+
+def comparar(cuenta: Cuenta, hoja: dict) -> dict:
+    linea = hoja["linea"]
+    movs = cuenta.movs
+    if linea is None:
+        return {"estado": "sin_linea", "movs": [], "pendientes": []}
+    arriba = [f for f in hoja["filas"] if f.fila <= linea]
+    abajo = [f for f in hoja["filas"] if f.fila > linea and f.monto]
+    desde = min((m.fecha for m in movs), default=date.max)
+    hasta = max((m.fecha for m in movs), default=date.min)
+    cerca = [f for f in arriba if f.fecha
+             and abs((f.fecha - desde).days) <= DIAS_FECHA_DISTINTA
+             or f.fecha and desde <= f.fecha]
+    pares, otra_fecha, sobran = _emparejar(movs, cerca)
+
+    # Si la hoja ya tiene días posteriores al archivo, se compara hasta ahí.
+    # Una fecha mal escrita más arriba no cuenta: tiene que ser el final de la hoja.
+    corte = max((f.fila for f in arriba if f.fecha and f.fecha <= hasta), default=0)
+    posteriores = [f for f in arriba if f.fecha and f.fecha > hasta and f.fila > corte]
+    antiguo = bool(movs) and len(posteriores) > 0
+    saldo_hoja = hoja["saldos"].get(linea)
+    nuevos = [i for i in range(len(movs)) if i not in pares and i not in otra_fecha]
+    diferencia, dudosos = None, set(otra_fecha)
+    if cuenta.saldo is not None and saldo_hoja is not None and not antiguo:
+        falta = round(cuenta.saldo - saldo_hoja - sum(movs[i].neto for i in nuevos), 2)
+        elegidos, seguro = _resolver_dudosos(movs, list(otra_fecha), falta)
+        diferencia = round(falta - sum(movs[i].neto for i in elegidos), 2) + 0.0
+        nuevos = sorted([*nuevos, *elegidos])
+        if seguro:
+            dudosos = set()
+        # Si sobra justo un movimiento, puede que ya esté sumado en otra fila.
+        if abs(diferencia) > CENTAVOS:
+            sobra = [i for i in nuevos if abs(diferencia + movs[i].neto) <= CENTAVOS]
+            if len(sobra) == 1:
+                nuevos.remove(sobra[0])
+                dudosos.add(sobra[0])
+                diferencia = round(diferencia + movs[sobra[0]].neto, 2) + 0.0
+
+    ultima = max((f.fila for f in arriba), default=linea)
+    salida, usadas = [], set()
+    for i, m in enumerate(movs):
+        estado = "nuevo" if i in nuevos else "ya"
+        fila = pares.get(i) or otra_fecha.get(i)
+        d = {"fecha": m.fecha.strftime("%d/%m/%Y"), "glosa": m.glosa, "debe": m.debe,
+             "haber": m.haber, "operacion": m.operacion, "estado": estado,
+             "fila": fila.fila if fila and (estado == "ya" or i in dudosos) else None,
+             "concepto_hoja": fila.concepto if fila and (estado == "ya" or i in dudosos) else "",
+             "fecha_hoja": fila.fecha.strftime("%d/%m/%Y") if fila and i in dudosos else "",
+             "dudoso": i in dudosos}
+        if estado == "nuevo":  # ¿estaba anotado como pendiente debajo de la línea?
+            opciones = [f for f in abajo if f.fila not in usadas and f.entra == m.entra
+                        and abs(f.monto - m.monto) < 0.005
+                        and (f.fecha is None or abs((f.fecha - m.fecha).days) <= DIAS_PENDIENTE)]
+            if opciones:
+                f = min(opciones, key=lambda f: (abs((f.fecha - m.fecha).days) if f.fecha else 99,
+                                                 f.fila))
+                usadas.add(f.fila)
+                d["pendiente"] = {"fila": f.fila, "concepto": f.concepto}
+        salida.append(d)
+    # Filas de la hoja en los días del archivo que el banco no trae. El primer
+    # día puede venir cortado (el BBVA solo da los últimos 25), así que no cuenta.
+    sin_banco = [{"fila": f.fila, "fecha": f.fecha.strftime("%d/%m/%Y"),
+                  "concepto": f.concepto, "debe": f.debe, "haber": f.haber}
+                 for f in sobran.values()
+                 if desde < f.fecha and (f.fecha < hasta or (f.fecha == hasta and not antiguo))]
+    return {
+        "estado": "antiguo" if antiguo and not nuevos else "ok",
+        "movs": salida, "sin_banco": sin_banco,
+        "saldo_banco": cuenta.saldo, "saldo_hoja": saldo_hoja, "diferencia": diferencia,
+        "posterior": max(f.fecha for f in posteriores).strftime("%d/%m/%Y") if antiguo else None,
+        "linea": linea, "ultima_fila": ultima, "libres": linea - ultima,
+        "columnas": hoja["columnas"], "col_op": hoja["col_op"],
+    }
+
+
+# ---------------------------------------------------------- glosas sugeridas
+RE_TRANSFERENCIA = re.compile(r"TRANSF|TRAN\.|^TIN\d|^DE |^A \d|INTERBANC")
+RE_NUM_CCE = re.compile(r"CCE\s+(\d+)")
+
+
+def sugerir_glosas(resultados: list[dict]) -> None:
+    """BCR entre cuentas de la misma empresa: una sale y otra entra el mismo
+    día, por lo mismo (o hasta la comisión). Solo si hay una única pareja y las
+    glosas parecen transferencias. Lo pendiente que ya tenía glosa la conserva."""
+    todos = [(r, m) for r in resultados for m in r["movs"]
+             if m["estado"] in ("nuevo", "ya") and r.get("hoja")]
+
+    def parejas(r, m):
+        entra = m["debe"] > 0
+        res = []
+        for r2, m2 in todos:
+            if (r2 is r or r2["empresa"] != r["empresa"] or r2["moneda"] != r["moneda"]
+                    or m2["fecha"] != m["fecha"] or (m2["debe"] > 0) == entra):
+                continue
+            sale, llega = (m2["haber"], m["debe"]) if entra else (m["haber"], m2["debe"])
+            if 0 <= round(sale - llega, 2) <= min(TOLERANCIA_COMISION, llega * 0.01):
+                res.append((r2, m2))
+        return res
+
+    cce = {}
+    for r, m in todos:
+        if m["estado"] != "nuevo":
+            continue
+        if m.get("pendiente") and m["pendiente"]["concepto"]:
+            m["sugerida"], m["por"] = m["pendiente"]["concepto"], "pendiente"
+            continue
+        res = parejas(r, m)
+        if len(res) != 1 or len(parejas(*res[0])) != 1:
+            continue
+        r2, m2 = res[0]
+        propia = _norm(r["empresa_banco"])[:8]
+        if not any(RE_TRANSFERENCIA.search(_norm(x["glosa"])) or propia in _norm(x["glosa"])
+                   for x in (m, m2)):
+            continue
+        m["sugerida"] = f"BCR {'DEL' if m['debe'] > 0 else 'AL'} {r2['banco_hoja']}"
+        m["por"] = "bcr"
+        num = RE_NUM_CCE.search(_norm(m["glosa"]))
+        if num:
+            cce[(id(r), num[1])] = True
+    for r, m in todos:  # la comisión de esa misma transferencia
+        num = RE_NUM_CCE.search(_norm(m["glosa"]))
+        if (m["estado"] == "nuevo" and "sugerida" not in m and num
+                and _norm(m["glosa"]).startswith("COM") and (id(r), num[1]) in cce):
+            m["sugerida"], m["por"] = "COMISION BCR", "bcr"
+
+
+# --------------------------------------------------------------- principal
+def actualizar(cuentas: list[Cuenta], libros: dict[str, Libro], cfg: dict,
+               asignadas: dict[str, list[str]]) -> dict:
+    """`libros`: {empresa: Libro}. `asignadas`: {banco:número -> [empresa, hoja]}
+    para las cuentas que el usuario ubicó a mano."""
+    numeros = {}
+    for empresa, libro in libros.items():
+        for hoja, datos in cfg["empresas"][empresa]["hojas"].items():
+            if hoja in libro.hojas:
+                numeros[(empresa, hoja)] = (numero_de_hoja(libro, hoja), datos)
+    resultados = []
+    for c in juntar(cuentas):
+        clave = f"{c.banco}:{c.numero}"
+        r = {"clave": clave, "banco": c.banco, "terminacion": c.numero[-4:],
+             "empresa_banco": c.empresa, "moneda": c.moneda, "archivos": c.archivos,
+             "empresa": None, "hoja": None, "movs": []}
+        resultados.append(r)
+        lugar = tuple(asignadas.get(clave, ()))
+        if lugar not in numeros:
+            iguales = [k for k, (digitos, datos) in numeros.items()
+                       if _es_la_cuenta(c.numero, digitos) and datos["moneda"] == c.moneda
+                       and datos["banco"].startswith(c.banco)]
+            lugar = iguales[0] if len(iguales) == 1 else None
+        if not lugar:
+            r["estado"] = "sin_hoja"
+            r["n_movs"] = len(c.movs)
+            continue
+        hoja = leer_hoja_banco(libros[lugar[0]], lugar[1])
+        r.update(empresa=lugar[0], hoja=lugar[1],
+                 banco_hoja=numeros[lugar][1]["banco"].split()[0])
+        if hoja is None:
+            r["estado"] = "sin_linea"
+            continue
+        r.update(comparar(c, hoja))
+    sugerir_glosas(resultados)
+    orden = {(e, h): (i, j) for i, e in enumerate(cfg["empresas"])
+             for j, h in enumerate(cfg["empresas"][e]["hojas"])}
+    resultados.sort(key=lambda r: orden.get((r["empresa"], r["hoja"]), (99, 0)))
+    return {"cuentas": resultados}

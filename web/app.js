@@ -2,7 +2,7 @@
 
 const ARCHIVOS_PY = [
   "__init__.py", "modelos.py", "formato.py", "xlsx.py",
-  "lector.py", "operaciones.py", "web.py", "xlsx_escritor.py",
+  "lector.py", "operaciones.py", "bancos.py", "web.py", "xlsx_escritor.py",
 ];
 const RUTA_TMP = "/tmp/libro.xlsx";
 
@@ -10,7 +10,7 @@ const $ = (id) => document.getElementById(id);
 
 // Si el navegador mezcló una página vieja (en caché) con este script, falta
 // lo nuevo: se recarga una vez con otra URL para traer la página al día.
-if (!$("vista-registro") || !$("clasificador") || !$("apariencia")) {
+if (!$("vista-registro") || !$("clasificador") || !$("vista-bancos")) {
   const url = new URL(location.href);
   if (!url.searchParams.has("recarga")) {
     url.searchParams.set("recarga", Date.now());
@@ -54,6 +54,7 @@ async function iniciar() {
   $("procesar").textContent = "Generar asientos";
   $("reg-procesar").disabled = false;
   $("reg-procesar").textContent = "Agregar al registro";
+  prepararBancos();
   mostrarRegistroMes();
   estado("Listo. Elige el Excel, la empresa y el mes.");
 }
@@ -89,17 +90,17 @@ for (const [evento, encima] of [["dragover", true], ["dragleave", false], ["drop
 }
 
 // ---------------------------------------------------------------- pestañas
+const VISTAS = ["asientos", "registro", "bancos"];
 function irA(vista) {
   document.querySelectorAll(".pestana").forEach((b) =>
     b.classList.toggle("activa", b.dataset.vista === vista));
-  $("vista-asientos").hidden = vista !== "asientos";
-  $("vista-registro").hidden = vista !== "registro";
+  for (const v of VISTAS) $(`vista-${v}`).hidden = vista !== v;
   if (location.hash !== `#${vista}`) history.replaceState(null, "", `#${vista}`);
   if (vista === "registro" && config) mostrarRegistroMes();
 }
 document.querySelectorAll(".pestana").forEach((b) =>
   b.addEventListener("click", () => irA(b.dataset.vista)));
-irA(location.hash === "#registro" ? "registro" : "asientos");
+irA(VISTAS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "asientos");
 
 async function procesarExcel(archivo, empresa, anio, mes) {
   pyodide.FS.writeFile(RUTA_TMP, new Uint8Array(await archivo.arrayBuffer()));

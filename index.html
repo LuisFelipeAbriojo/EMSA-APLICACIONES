@@ -46,6 +46,7 @@
   <nav class="pestanas">
     <button type="button" class="pestana activa" data-vista="asientos">Asientos</button>
     <button type="button" class="pestana" data-vista="registro">Registro de overnights</button>
+    <button type="button" class="pestana" data-vista="bancos">Actualizar bancos</button>
   </nav>
   </div>
 
@@ -103,6 +104,20 @@
     </details>
     <section id="registro" hidden></section>
    </div>
+
+   <div id="vista-bancos" class="vista" hidden>
+    <section class="panel">
+      <label class="zona-archivo" id="ban-zona">
+        <input type="file" id="ban-archivos" accept=".xls,.xlsx" multiple disabled aria-label="Archivos del banco y Excel de las empresas">
+        <span>Arrastra aquí, todos juntos, los archivos del BCP y del BBVA y los Excel de las empresas</span>
+      </label>
+      <button type="button" id="ban-limpiar" class="secundario" hidden>Empezar de nuevo</button>
+    </section>
+    <p id="ban-estado" class="estado">Preparando…</p>
+    <section id="ban-archivos-lista" class="empresas-reg"></section>
+    <section id="ban-resumen" class="resumen" hidden></section>
+    <section id="ban-cuentas"></section>
+   </div>
   </main>
 
   <dialog id="clasificador" class="clasificador" aria-label="Clasificar fila"></dialog>
@@ -110,6 +125,7 @@
 
   <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
   <script>document.write('<script src="web/app.js?v=' + VERSION + '"><\/script>'
-    + '<script src="web/clasificar.js?v=' + VERSION + '"><\/script>');</script>
+    + '<script src="web/clasificar.js?v=' + VERSION + '"><\/script>'
+    + '<script src="web/bancos.js?v=' + VERSION + '"><\/script>');</script>
 </body>
 </html>

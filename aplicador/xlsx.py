@@ -88,6 +88,51 @@ class Libro:
                     estilos.append(int(el.get("fillId", 0)))
         return [rellenos[i] if i < len(rellenos) else None for i in estilos]
 
+    def _estilos_con_linea_roja(self) -> tuple[set[str], set[str]]:
+        """Estilos (atributo s) con borde rojo abajo y con borde rojo arriba."""
+        bordes, xfs, dentro = [], [], None
+        with self.zip.open("xl/styles.xml") as f:
+            for evento, el in iterparse(f, events=("start", "end")):
+                tag = el.tag[len(NS_MAIN):]
+                if evento == "start":
+                    if tag in ("borders", "cellXfs"):
+                        dentro = tag
+                    continue
+                if tag in ("borders", "cellXfs"):
+                    dentro = None
+                elif tag == "border" and dentro == "borders":
+                    lados = []
+                    for lado in ("bottom", "top"):
+                        b = el.find(NS_MAIN + lado)
+                        color = b.find(NS_MAIN + "color") if b is not None and b.get("style") else None
+                        rgb = (color.get("rgb") or "") if color is not None else ""
+                        lados.append(rgb.upper().endswith("FF0000"))
+                    bordes.append(lados)
+                elif tag == "xf" and dentro == "cellXfs":
+                    xfs.append(int(el.get("borderId", 0)))
+        def con(lado):
+            return {str(i) for i, b in enumerate(xfs) if b < len(bordes) and bordes[b][lado]}
+        return con(0), con(1)
+
+    def lineas_rojas(self, hoja: str, minimo: int = 3) -> list[int]:
+        """Filas que tienen debajo una línea roja (en al menos `minimo` celdas)."""
+        abajo, arriba = self._estilos_con_linea_roja()
+        if not abajo and not arriba:
+            return []
+        filas = set()
+        with self.zip.open(self.rutas[hoja]) as f:
+            for _, el in iterparse(f):
+                if el.tag != NS_MAIN + "row":
+                    continue
+                n = int(el.get("r"))
+                estilos = [c.get("s") for c in el]
+                if sum(s in abajo for s in estilos) >= minimo:
+                    filas.add(n)
+                if sum(s in arriba for s in estilos) >= minimo:
+                    filas.add(n - 1)
+                el.clear()
+        return sorted(filas)
+
     def _textos_compartidos(self) -> list[str]:
         if self._textos is None:
             textos = []

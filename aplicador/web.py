@@ -2,8 +2,10 @@
 
 import json
 
+from .bancos import actualizar, leer_banco
 from .lector import leer_libro
 from .operaciones import desde_lectura, procesar
+from .xlsx import Libro
 
 
 # Lo último leído de cada Excel, para recalcular al clasificar una fila a mano
@@ -33,3 +35,37 @@ def registro_excel(filas_json: str) -> bytes:
     """Registro de overnights (lista de filas) como archivo .xlsx."""
     from .xlsx_escritor import registro_xlsx
     return registro_xlsx(json.loads(filas_json))
+
+
+# ------------------------------------------------------- actualizar bancos
+_cuentas: list = []
+_libros: dict = {}
+
+
+def bancos_limpiar() -> None:
+    for libro in _libros.values():
+        libro.close()
+    _cuentas.clear()
+    _libros.clear()
+
+
+def bancos_agregar(ruta: str, nombre: str, empresa: str | None) -> str:
+    """Suma un archivo del banco o el Excel de una empresa (según el contenido).
+    `ruta` tiene que seguir existiendo hasta comparar."""
+    cuenta = leer_banco(ruta)
+    if cuenta:
+        cuenta.archivos = [nombre]
+        _cuentas.append(cuenta)
+        return json.dumps({"tipo": "banco", "movs": len(cuenta.movs)})
+    if not empresa:
+        return json.dumps({"tipo": None})
+    if empresa in _libros:
+        _libros[empresa].close()
+    _libros[empresa] = Libro(ruta)
+    return json.dumps({"tipo": "empresa"})
+
+
+def bancos_comparar(cfg_json: str, asignadas_json: str = "{}") -> str:
+    resultado = actualizar(_cuentas, _libros, json.loads(cfg_json),
+                           json.loads(asignadas_json))
+    return json.dumps(resultado, ensure_ascii=False)

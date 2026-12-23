@@ -68,6 +68,23 @@ Al recargar el Excel, la página compara sus códigos con los de la hoja:
 Borrar una alerta no toca el Excel ni AX. Se puede deshacer, y queda en
 **Alertas borradas** por si hay que restaurarla.
 
+## Actualizar bancos
+
+Se arrastran juntos los archivos descargados del BCP (últimos movimientos o
+históricos) y del BBVA (`ci00_excel`) y los Excel de las empresas. La app:
+
+- busca la hoja de cada cuenta por el número que está arriba en la propia hoja
+  (los números de cuenta no se guardan en este repositorio);
+- separa lo que ya está de lo nuevo por fecha, lado y monto, aunque la glosa
+  haya cambiado, y usa el saldo del banco para resolver las dudas;
+- reconoce lo que estaba anotado como pendiente debajo de la **línea roja** y
+  sugiere esa glosa;
+- da las filas para copiar y los pasos: cuántas insertar, dónde pegar y qué
+  saldo tiene que salir.
+
+No escribe en ningún archivo. El ITF de un abono del BBVA va en su misma fila
+y el de un cargo, en una fila aparte.
+
 ## Apariencia
 
 El botón **Apariencia** cambia el estilo (panel lateral, banca digital o
