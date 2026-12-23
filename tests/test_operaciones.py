@@ -263,6 +263,54 @@ class Asientos(unittest.TestCase):
         self.assertEqual(r["aplicadas"], 1)
 
 
+class BcrCruzado(unittest.TestCase):
+    """ICP y ECSA se transfieren lo mismo en dos bancos distintos."""
+
+    CFG = {**CFG, "empresas": {
+        "ICP": {"codigo_ax": "ipsa", "nombre_registro": "INTERNATIONAL",
+                "hojas": CFG["empresas"]["ONE"]["hojas"]},
+        "ECSA": {"codigo_ax": "ecsa", "nombre_registro": "EURO CAMIONES",
+                 "hojas": CFG["empresas"]["ONE"]["hojas"]},
+        "T1": {"codigo_ax": "t1sa", "hojas": {}},
+    }}
+
+    def correr(self, *movs, empresa="ICP"):
+        por_hoja = {}
+        for m in movs:
+            por_hoja.setdefault(m.hoja, []).append(m)
+        return procesar(por_hoja, self.CFG, empresa, 2026, 12)
+
+    def test_las_dos_empresas(self):
+        for empresa, otra in (("ICP", "ECSA"), ("ECSA", "INTERNATIONAL")):
+            r = self.correr(
+                mov("BCP S", 1, 3, f"TRANSF. A {otra} BCP", haber=45000),
+                mov("BBVA S", 2, 3, f"TRANSF. DE {otra} BBVA", debe=45000), empresa=empresa)
+            a, = r["asientos"]
+            self.assertEqual((a["descripcion"], a["avisos"]),
+                             ("031226 LA BCR DEL BCP AL BBVA S/45K", []))
+            self.assertEqual([(l["cuenta"], l["debito"], l["credito"]) for l in a["lineas"]],
+                             [("BCPSOLONE", None, 45000), ("BBVASOLONE", 45000, None)])
+
+    def test_no_se_confunde_con_un_bcr_normal_del_mismo_monto(self):
+        r = self.correr(
+            mov("BCP S", 1, 3, "BCR AL BBVA", haber=45000),
+            mov("BCP S", 2, 3, "TRANSF. A ECSA BCP", haber=45000),
+            mov("BBVA S", 1, 3, "TRANSF. DE ECSA BBVA", debe=45000),
+            mov("BBVA S", 2, 3, "BCR DEL BCP", debe=45000))
+        self.assertEqual([[o["fila"] for o in a["origen"]] for a in r["asientos"]],
+                         [[1, 2], [2, 1]])
+
+    def test_suelta_no_es_bcr_salvo_que_lo_diga(self):
+        entra = mov("BBVA S", 2, 3, "TRANSF. DE ECSA BBVA", debe=45000)
+        for otra in ([], [mov("BCP S", 1, 3, "TRANSF. A T1 BCP", haber=45000)],
+                     [mov("BCP S", 1, 4, "TRANSF. A ECSA BCP", haber=45000)]):
+            self.assertEqual(self.correr(entra, *otra)["asientos"], [])
+        dice = mov("BBVA S", 2, 3, "TRANSF. DE ECSA BBVA (COMO BCR)", debe=45000)
+        a, = self.correr(dice)["asientos"]
+        self.assertEqual(a["descripcion"], "031226 LA BCR DEL ? AL BBVA S/45K")
+        self.assertTrue(a["avisos"])
+
+
 class ClasificacionManual(unittest.TestCase):
     def test_bcr_con_glosas_ilegibles(self):
         a = mov("BCP$", 1, 3, "XX 991", debe=5000)

@@ -33,8 +33,12 @@ sube a ningún servidor.
 | Cambio de moneda | `121226 LA CAMBIO MONEDA TC 3.40 $35K` | dif. de cambio (monto según AX) · banco soles · banco dólares |
 
 También cuenta como BCR una transferencia que nombra a la misma empresa y a uno
-de sus bancos: `TRANSF. DE ECSA BBVA` en el Excel de ECSA. En el de otra empresa
-queda sin reconocer.
+de sus bancos: `TRANSF. DE ECSA BBVA` en el Excel de ECSA.
+
+Y el BCR hecho a través de otra empresa: ICP le transfiere a ECSA en el BCP y
+ECSA le devuelve lo mismo a ICP en el BBVA. Se reconoce si están las dos filas
+(mismo día, moneda, empresa y monto) o si la glosa dice `COMO BCR`. Una
+transferencia suelta a otra empresa queda sin reconocer.
 
 ## Clasificar a mano
 

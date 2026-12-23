@@ -11,6 +11,7 @@ RE_OVERNIGHT = re.compile(r"OVE\w*NIGHT")
 RE_OVERNIGHT_CLAVE = re.compile(r"OVE\w*NIGHT\s*(.*?)\s*TASA", re.S)
 RE_TASA = re.compile(r"TASA\s*([\d.]+)\s*%")
 RE_BCR = re.compile(r"^(BCR\b|TRANS?F\w*\.?\s*(A|DE)?\s*\d{3}\b)")
+RE_COMO_BCR = re.compile(r"\bCOMO\s+BCR\b")
 RE_BANCO_BCR = re.compile(r"\b(?:DEL?|AL|A)\s+([A-Z]+)")
 RE_CAMBIO = re.compile(r"\b(CAMBIO|VENTA|COMPRA)\s+(DE\s+)?D[OÓ]LARES")
 RE_TC = re.compile(r"\bTC\s*([\d.]+\d)")
@@ -55,6 +56,7 @@ class _Contexto:
         self.todos = [m for movs in por_hoja.values() for m in movs]
         self.usados: set[tuple[str, int]] = set()
         self.re_propia = self._patron_propia(empresa)
+        self.re_grupo = self._patron_grupo(empresa)
         # Lo que el usuario clasificó a mano manda sobre la glosa.
         self.forzado: dict[tuple[str, int], str] = {}  # fila -> tipo
         self.manual_de: dict[tuple[str, int], dict] = {}  # fila -> clasificación
@@ -65,12 +67,54 @@ class _Contexto:
             motivo = self._aplicar_manual(manual)
             if motivo:
                 self.manuales_invalidos.append({**manual, "motivo": motivo})
+        self.cruzadas = self._buscar_cruzadas()  # fila -> la otra empresa
         self.cargo_de = emparejar_overnights(self.todos, self.tipo, self.cargo_fijo)
 
     # -- clasificación a mano ------------------------------------------------
     def tipo(self, m: Movimiento) -> str | None:
         return (self.forzado.get(_id(m)) or tipo_de(m.concepto)
-                or ("BCR" if self.re_propia.search(m.concepto.upper()) else None))
+                or ("BCR" if _id(m) in self.cruzadas
+                    or self.re_propia.search(m.concepto.upper())
+                    or RE_COMO_BCR.search(m.concepto.upper()) else None))
+
+    def _patron_grupo(self, empresa: str):
+        """Transferencia de o hacia otra empresa del grupo."""
+        def nombres(clave):
+            e = self.cfg["empresas"][clave]
+            return {n.upper() for n in (clave, e.get("codigo_ax"),
+                                        e.get("nombre_registro")) if n}
+        # Cada nombre apunta a su empresa: "ICP", "IPSA" e "INTERNATIONAL" son una.
+        self.empresa_de = {n: clave for clave in self.cfg["empresas"]
+                           if clave != empresa for n in nombres(clave) - nombres(empresa)}
+        if not self.empresa_de:
+            return None
+        opciones = "|".join(re.escape(n) for n in sorted(self.empresa_de, key=len, reverse=True))
+        return re.compile(rf"^TRANS?F\w*\.?\s*(?:(?:AL?|DEL?)\s+)?({opciones})\b")
+
+    def _buscar_cruzadas(self) -> dict[tuple[str, int], str]:
+        """BCR hecho a través de otra empresa: se le transfiere en un banco y
+        ella devuelve lo mismo en otro (ICP le da a ECSA en el BCP y ECSA le da
+        a ICP en el BBVA). En cada empresa equivale a un BCR.
+
+        Solo cuenta si están las dos filas (mismo día, moneda, empresa y
+        monto) o si la glosa dice "COMO BCR". Una transferencia suelta a otra
+        empresa no es un BCR y queda sin reconocer."""
+        if self.re_grupo is None:
+            return {}
+        con = []
+        for m in self.todos:
+            hallada = self.re_grupo.search(m.concepto.upper())
+            if hallada and _id(m) not in self.forzado and tipo_de(m.concepto) is None:
+                con.append((m, self.empresa_de[hallada.group(1)]))
+        cruzadas = {_id(m): e for m, e in con if RE_COMO_BCR.search(m.concepto.upper())}
+        for s, emp_s in con:
+            for e, emp_e in con:
+                if (not s.es_entrada and e.es_entrada and emp_s == emp_e
+                        and s.fecha == e.fecha and s.hoja != e.hoja
+                        and self.moneda(s) == self.moneda(e)
+                        and 0 <= round(s.haber - e.debe, 2) <= TOLERANCIA_COMISION):
+                    cruzadas[_id(s)] = cruzadas[_id(e)] = emp_s
+        return cruzadas
 
     def _patron_propia(self, empresa: str):
         """"TRANSF. DE ECSA BBVA" en el Excel de ECSA es un BCR: la transferencia
@@ -84,9 +128,13 @@ class _Contexto:
         return re.compile(rf"^TRANS?F\w*\.?\s*(?:(?:AL?|DEL?)\s+)?(?:{opciones(nombres)})"
                           rf"\s+(?:AL?\s+|DEL?\s+)?({opciones(bancos)})\b")
 
-    def banco_mencionado(self, concepto: str) -> str | None:
-        propia = self.re_propia.search(concepto.upper())
-        return propia.group(1) if propia else _banco_mencionado(concepto)
+    def banco_mencionado(self, m: Movimiento) -> str | None:
+        """El banco de la otra cuenta, según la glosa. En una cruzada la glosa
+        nombra el banco de esta misma cuenta, así que no dice cuál es la otra."""
+        if self.re_grupo and self.re_grupo.search(m.concepto.upper()):
+            return None
+        propia = self.re_propia.search(m.concepto.upper())
+        return propia.group(1) if propia else _banco_mencionado(m.concepto)
 
     def _ubicar(self, ref: dict, tomadas: set) -> Movimiento | None:
         """La fila del Excel que el usuario clasificó. Se busca por contenido,
@@ -381,7 +429,7 @@ def _traspaso(ctx: _Contexto, m: Movimiento, tipo: str):
         """¿El banco que nombra un concepto es el de la otra fila?"""
         if tipo != "BCR":
             return True
-        nombre = ctx.banco_mencionado(mov_concepto.concepto)
+        nombre = ctx.banco_mencionado(mov_concepto)
         etiqueta = ctx.banco(mov_banco).upper()
         return nombre is None or nombre in etiqueta or etiqueta in nombre
 
@@ -392,6 +440,8 @@ def _traspaso(ctx: _Contexto, m: Movimiento, tipo: str):
             return None
         # Ambos lados deben nombrar al otro: "BCR AL SANTANDER" con "BCR DEL BCP".
         fallos = (not coincide(m, c)) + (not coincide(c, m))
+        # Una cruzada va con la otra transferencia de la misma empresa.
+        fallos += 2 * (ctx.cruzadas.get(_id(m)) != ctx.cruzadas.get(_id(c)))
         return (fallos, diferencia, c.fila)
 
     candidatos = []
@@ -416,7 +466,7 @@ AVISO_SIN_PAR = ("No encontré la otra cuenta (mismo día, misma moneda, mismo "
 
 def _bcr(ctx: _Contexto, m: Movimiento) -> Asiento:
     avisos = []
-    mencionado = ctx.banco_mencionado(m.concepto)
+    mencionado = ctx.banco_mencionado(m)
     salida, entrada = _traspaso(ctx, m, "BCR")
     if salida is None or entrada is None:
         avisos.append(AVISO_SIN_PAR)
