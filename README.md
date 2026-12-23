@@ -32,8 +32,33 @@ sube a ningún servidor.
 | Abono overnight | `021226 LA ABONO OVERNIGHT 4.1% S/350K` | 77210001 crédito (interés) · 10510003 crédito (capital) · banco débito 001 |
 | Cambio de moneda | `121226 LA CAMBIO MONEDA TC 3.40 $35K` | dif. de cambio (monto según AX) · banco soles · banco dólares |
 
-Las filas azules que no calzan con ningún tipo se listan aparte como
-"no reconocidas".
+## Clasificar a mano
+
+Las filas azules que no calzan con ningún tipo salen arriba, en **Filas sin
+reconocer**. Se pueden arrastrar (o usar el botón **Clasificar**):
+
+- hasta un tipo (BCR, cambio de dólares, overnight, reembolso de caja): la app
+  propone con qué fila va y muestra el asiento antes de guardar;
+- encima de otra fila, para unirlas;
+- encima de un asiento al que le falta una cuenta.
+
+En un overnight, la fila que sale del banco es el cargo y la que entra, el
+abono. **Corregir tipo o pareja** sirve cuando la app se equivocó, y
+**Deshacer** vuelve a lo automático. Todo se guarda en el navegador, por
+empresa y mes, y se vuelve a aplicar al cargar otra vez el Excel.
+
+## Alertas de códigos
+
+Al recargar el Excel, la página compara sus códigos con los de la hoja:
+
+| Estado | Qué significa | Qué hacer |
+|---|---|---|
+| Falta pegar | El Excel aún no tiene el código | Pegarlo |
+| No coincide | El Excel tiene otro código | **El Excel está bien** si se corrigió a mano; si no, pegar el de la página |
+| Fila no encontrada | La fila se eliminó o cambió más de un dato | **Borrar** si ya no aplica |
+
+Borrar una alerta no toca el Excel ni AX. Se puede deshacer, y queda en
+**Alertas borradas** por si hay que restaurarla.
 
 ## Configuración
 

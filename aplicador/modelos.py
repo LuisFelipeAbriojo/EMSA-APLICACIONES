@@ -48,6 +48,7 @@ class Asiento:
     lineas: list[Linea]
     origen: list[dict] = field(default_factory=list)  # filas del Excel
     avisos: list[str] = field(default_factory=list)
+    manual: str | None = None  # id de la clasificación hecha a mano
 
     def a_dict(self) -> dict:
         return asdict(self)

@@ -10,7 +10,7 @@ const $ = (id) => document.getElementById(id);
 
 // Si el navegador mezcló una página vieja (en caché) con este script, falta
 // lo nuevo: se recarga una vez con otra URL para traer la página al día.
-if (!$("vista-registro") || !$("tema")) {
+if (!$("vista-registro") || !$("tema") || !$("clasificador")) {
   const url = new URL(location.href);
   if (!url.searchParams.has("recarga")) {
     url.searchParams.set("recarga", Date.now());
@@ -66,10 +66,27 @@ function empresaDeArchivo(nombreArchivo) {
 }
 $("archivo").addEventListener("change", () => {
   const archivo = $("archivo").files[0];
+  $("nombre-archivo").textContent = archivo ? archivo.name : "Arrastra el Excel aquí o haz clic para elegirlo";
+  $("zona-archivo").classList.toggle("con-archivo", !!archivo);
   if (!archivo) return;
   const empresa = empresaDeArchivo(archivo.name);
   if (empresa) $("empresa").value = empresa;
 });
+
+for (const [evento, encima] of [["dragover", true], ["dragleave", false], ["drop", false]]) {
+  $("zona-archivo").addEventListener(evento, (e) => {
+    if (!e.dataTransfer.types.includes("Files")) return;
+    e.preventDefault();
+    $("zona-archivo").classList.toggle("encima", encima);
+    if (evento !== "drop") return;
+    if (!/\.xlsx$/i.test(e.dataTransfer.files[0]?.name || "")) {
+      estado("Ese archivo no es un Excel .xlsx.", true);
+      return;
+    }
+    $("archivo").files = e.dataTransfer.files;
+    $("archivo").dispatchEvent(new Event("change"));
+  });
+}
 
 // ---------------------------------------------------------------- pestañas
 function irA(vista) {
@@ -87,7 +104,8 @@ irA(location.hash === "#registro" ? "registro" : "asientos");
 async function procesarExcel(archivo, empresa, anio, mes) {
   pyodide.FS.writeFile(RUTA_TMP, new Uint8Array(await archivo.arrayBuffer()));
   const procesar = pyodide.pyimport("aplicador.web").procesar_archivo;
-  const resultado = JSON.parse(procesar(RUTA_TMP, JSON.stringify(config), empresa, anio, mes));
+  const manuales = JSON.stringify(leerManuales(empresa, anio, mes));
+  const resultado = JSON.parse(procesar(RUTA_TMP, JSON.stringify(config), empresa, anio, mes, manuales));
   guardarRegistro(resultado, archivo.name);
   return resultado;
 }
@@ -105,6 +123,8 @@ $("procesar").addEventListener("click", async () => {
   try {
     const inicio = performance.now();
     const resultado = await procesarExcel(archivo, empresa, anio, mes);
+    actual = { empresa, anio, mes, resultado };
+    filtro = "todos";
     mostrar(resultado);
     const segundos = ((performance.now() - inicio) / 1000).toFixed(1);
     estado(`Procesado en ${segundos} s.`);
@@ -144,11 +164,21 @@ async function copiar(texto, celda) {
   }
   document.querySelectorAll(".copiado").forEach((el) => el.classList.remove("copiado"));
   if (celda) celda.classList.add("copiado");
+  avisar(texto ? `Copiado: ${texto.length > 40 ? texto.slice(0, 40) + "…" : texto}` : "Copiado (vacío)");
+}
+
+// Mensaje corto abajo; con `deshacer` se queda más tiempo y ofrece volver atrás.
+function avisar(texto, deshacer = null) {
   const aviso = $("aviso-copia");
-  aviso.textContent = texto ? `Copiado: ${texto.length > 40 ? texto.slice(0, 40) + "…" : texto}` : "Copiado (vacío)";
+  aviso.textContent = texto;
+  if (deshacer) {
+    const boton = el("button", "deshacer", "Deshacer");
+    boton.addEventListener("click", () => { aviso.hidden = true; deshacer(); });
+    aviso.appendChild(boton);
+  }
   aviso.hidden = false;
   clearTimeout(temporizador);
-  temporizador = setTimeout(() => { aviso.hidden = true; }, 1400);
+  temporizador = setTimeout(() => { aviso.hidden = true; }, deshacer ? 8000 : 2200);
 }
 
 function el(tag, clase, texto) {
@@ -195,6 +225,7 @@ function guardarLoteAsiento(empresa, asiento, lote) {
         lote, hoja: o.hoja, fila: o.fila, fecha: o.fecha, concepto: o.concepto,
         lado: o.lado, monto: o.monto, descripcion: asiento.descripcion,
       }));
+      localStorage.removeItem(claveBorrada(clave));
     } else {
       localStorage.removeItem(clave);
     }
@@ -212,6 +243,42 @@ function lotesGuardados(empresa, periodo) {
     if (dato.fecha.slice(3) === periodo) lista.push({ clave, ...dato });
   }
   return lista;
+}
+
+// Alertas borradas: el código sale de la conciliación pero se guarda aparte
+// para poder restaurarlo.
+const PREFIJO_BORRADA = "lotedescartado:";
+const claveBorrada = (clave) => PREFIJO_BORRADA + clave.slice(PREFIJO_LOTE.length);
+
+function borrarAlertas(resultado, filas) {
+  const claves = [];
+  for (const f of filas) {
+    const dato = localStorage.getItem(f.clave);
+    if (!dato) continue;
+    localStorage.setItem(claveBorrada(f.clave), dato);
+    localStorage.removeItem(f.clave);
+    claves.push(f.clave);
+  }
+  mostrar(resultado);
+  avisar(claves.length === 1 ? "Alerta borrada." : `${claves.length} alertas borradas.`,
+    () => restaurarAlertas(claves));
+}
+
+// No pisa un código que se haya escrito después para la misma fila.
+function restaurarAlertas(claves) {
+  for (const clave of claves) {
+    const dato = localStorage.getItem(claveBorrada(clave));
+    if (dato && !localStorage.getItem(clave)) localStorage.setItem(clave, dato);
+    localStorage.removeItem(claveBorrada(clave));
+  }
+  mostrar(actual.resultado);
+}
+
+function alertasBorradas(empresa, periodo) {
+  const prefijo = `${PREFIJO_BORRADA}${empresa}:`;
+  return Object.keys(localStorage).filter((k) => k.startsWith(prefijo))
+    .map((k) => ({ clave: PREFIJO_LOTE + k.slice(PREFIJO_BORRADA.length), ...JSON.parse(localStorage.getItem(k)) }))
+    .filter((d) => d.fecha.slice(3) === periodo);
 }
 
 const estaAplicado = (empresa, asiento) =>
@@ -301,34 +368,54 @@ function tarjeta(resultado, asiento, numero) {
   check.checked = aplicado();
   etiqueta.append(check, " Aplicado");
 
+  // Los aplicados se pliegan; el botón los vuelve a abrir.
+  const plegar = el("button", "mini plegar");
+  const ponerPlegado = (si) => {
+    art.classList.toggle("plegado", si);
+    plegar.textContent = si ? "Ver" : "Ocultar";
+    plegar.setAttribute("aria-expanded", !si);
+  };
+  plegar.addEventListener("click", () => ponerPlegado(!art.classList.contains("plegado")));
+  ponerPlegado(aplicado());
+
   const refrescar = () => {
     art.classList.toggle("hecho", aplicado());
     check.checked = aplicado();
     actualizarResumen(resultado);
+    document.querySelector(".filtros").replaceWith(barraFiltros(resultado));
     mostrarCodigos(resultado);
   };
   lote.addEventListener("input", () => {
     guardarLoteAsiento(empresa, asiento, lote.value.trim().toUpperCase());
     refrescar();
   });
+  lote.addEventListener("change", () => ponerPlegado(aplicado()));
   lote.addEventListener("blur", () => { lote.value = leerLoteAsiento(empresa, asiento); });
   check.addEventListener("change", () => {
     guardarAplicado(clave, check.checked);
     refrescar();
+    ponerPlegado(aplicado());
   });
-  marca.append(lote, etiqueta);
+  marca.append(lote, etiqueta, plegar);
   cab.appendChild(marca);
   art.appendChild(cab);
 
-  for (const aviso of asiento.avisos) art.appendChild(el("p", "aviso", aviso));
-  art.appendChild(tablaLineas(asiento));
+  const cuerpo = el("div", "cuerpo");
+  art.appendChild(cuerpo);
+  for (const aviso of asiento.avisos) cuerpo.appendChild(el("p", "aviso", aviso));
+  const marco = el("div", "marco-tabla");
+  marco.appendChild(tablaLineas(asiento));
+  cuerpo.appendChild(marco);
 
+  const pie = el("div", "pie");
   const origen = el("p", "origen");
   origen.textContent = "Excel: " + asiento.origen
     .map((o) => `${o.hoja} fila ${o.fila} (${o.lado} ${formatoMonto.format(o.monto)})`
       + (o.referencia ? " [cargo, referencia]" : ""))
     .join(" · ");
-  art.appendChild(origen);
+  pie.appendChild(origen);
+  accionesClasificar(art, pie, asiento);
+  cuerpo.appendChild(pie);
   return art;
 }
 
@@ -341,25 +428,27 @@ function actualizarResumen(resultado) {
   const resumen = $("resumen");
   resumen.hidden = false;
   resumen.innerHTML = "";
-  const dato = (valor, texto) => {
-    const caja = el("div", "dato");
+  // Los datos que piden algo llevan a su sección.
+  const dato = (valor, texto, destino = null, clase = "") => {
+    const caja = el(destino ? "button" : "div", `dato ${clase}`);
     caja.append(el("strong", "", valor), el("span", "", texto));
+    if (destino) caja.addEventListener("click", () => $(destino).scrollIntoView({ behavior: "smooth" }));
     return caja;
   };
-  resumen.append(
-    dato(`${resultado.empresa}`, resultado.periodo),
-    dato(`${total}`, "asientos por aplicar"),
-    dato(`${hechos}/${total}`, "marcados como aplicados"),
-    dato(`${resultado.no_reconocidas.length}`, "filas no reconocidas"),
-    dato(`${resultado.aplicadas}`, "filas azules ya con lote"),
-  );
-  if (conc.length) {
-    resumen.append(
-      dato(`${cuenta("falta")}`, "códigos por pegar en el Excel"),
-      dato(`${cuenta("ok")}`, "códigos ya confirmados"),
-    );
-    if (cuenta("distinto")) resumen.append(dato(`${cuenta("distinto")}`, "códigos que no coinciden"));
-  }
+  const avance = dato(`${hechos} de ${total}`, "asientos aplicados", null, "avance");
+  const barra = el("progress");
+  barra.max = total || 1;
+  barra.value = total ? hechos : 1;
+  barra.setAttribute("aria-label", "Asientos aplicados");
+  avance.appendChild(barra);
+  resumen.append(dato(resultado.empresa, resultado.periodo), avance);
+  const sueltas = resultado.no_reconocidas.length;
+  if (sueltas) resumen.append(dato(`${sueltas}`, "filas sin reconocer", "no-reconocidas", "atencion"));
+  const alertas = cuenta("distinto") + cuenta("sinfila");
+  if (alertas) resumen.append(dato(`${alertas}`, "alertas de códigos", "codigos", "alerta"));
+  if (cuenta("falta")) resumen.append(dato(`${cuenta("falta")}`, "códigos por pegar en el Excel", "codigos"));
+  if (cuenta("ok")) resumen.append(dato(`${cuenta("ok")}`, "códigos ya confirmados", "codigos"));
+  resumen.append(dato(`${resultado.aplicadas}`, "filas azules ya con lote"));
 }
 
 // Qué cambió entre lo guardado en la página y la fila del Excel (si se corrigió).
@@ -398,7 +487,8 @@ function reubicarCorregidas(resultado) {
 }
 
 // Compara los códigos guardados en la página con los del Excel cargado.
-//   ok: el Excel tiene ese código · falta: aún sin código · distinto: otro código.
+//   ok: el Excel tiene ese código · falta: aún sin código · distinto: otro código
+//   · sinfila: la fila ya no está o se corrigió a mano.
 // Si la fila se corrigió en el Excel (fecha, concepto o monto) pero ya tiene
 // pegado el mismo código, se reconoce por el código y cuenta como ok.
 function conciliar(resultado) {
@@ -412,7 +502,7 @@ function conciliar(resultado) {
     porCodigo.set(k, [...(porCodigo.get(k) || []), o]);
   }
   const filaActual = new Map(); // firma -> fila en el Excel cargado (si se movió)
-  for (const a of resultado.asientos) for (const o of a.origen) filaActual.set(firma(o), o.fila);
+  for (const o of resultado.movimientos) filaActual.set(firma(o), o.fila);
 
   return lotesGuardados(resultado.empresa, resultado.periodo).map((g) => {
     const encontrados = enExcel.get(firma(g)) || [];
@@ -428,7 +518,8 @@ function conciliar(resultado) {
       return { ...g, fila: o.fila, fecha: o.fecha, concepto: o.concepto, monto: o.monto,
                estado: "ok", corregida };
     }
-    return { ...g, fila: filaActual.get(firma(g)) ?? g.fila, estado: "falta" };
+    const fila = filaActual.get(firma(g));
+    return { ...g, fila: fila ?? g.fila, estado: fila == null ? "sinfila" : "falta" };
   });
 }
 
@@ -436,6 +527,7 @@ const ESTADOS = {
   falta: ["⏳ Falta pegar", "est-falta"],
   ok: ["✅ Ya en el Excel", "est-ok"],
   distinto: ["⚠️ No coincide", "est-distinto"],
+  sinfila: ["❓ Fila no encontrada", "est-distinto"],
 };
 
 // Códigos para volver al Excel, con su estado de conciliación.
@@ -446,8 +538,9 @@ function mostrarCodigos(resultado) {
 
   const caja = $("codigos");
   caja.innerHTML = "";
-  caja.hidden = !filas.length;
-  if (!filas.length) return;
+  const borradas = alertasBorradas(resultado.empresa, resultado.periodo);
+  caja.hidden = !filas.length && !borradas.length;
+  if (caja.hidden) return;
 
   const titulo = el("div", "titulo-codigos");
   titulo.appendChild(el("h2", "", "Códigos para pegar en el Excel"));
@@ -463,6 +556,11 @@ function mostrarCodigos(resultado) {
     titulo.appendChild(limpiar);
   }
   caja.appendChild(titulo);
+  const distintas = filas.filter((f) => f.estado === "distinto");
+  const perdidas = filas.filter((f) => f.estado === "sinfila");
+  if (distintas.length || perdidas.length) caja.appendChild(panelAlertas(resultado, distintas, perdidas));
+  if (borradas.length) caja.appendChild(panelBorradas(borradas));
+  if (!filas.length) return;
   caja.appendChild(el("p", "sub",
     "Ordenados por pestaña y fila. Clic en el código para copiarlo. Los BCR llevan " +
     "el mismo código en las dos cuentas. Vuelve a cargar el Excel actualizado para " +
@@ -470,7 +568,7 @@ function mostrarCodigos(resultado) {
 
   const tabla = el("table", "lineas");
   const cab = tabla.createTHead().insertRow();
-  for (const c of ["Estado", "Pestaña", "Fila", "Fecha", "Concepto", "Lado", "Monto", "Código AX"]) {
+  for (const c of ["Estado", "Pestaña", "Fila", "Fecha", "Concepto", "Lado", "Monto", "Código AX", ""]) {
     cab.appendChild(el("th", "", c));
   }
   const cuerpo = tabla.createTBody();
@@ -493,8 +591,60 @@ function mostrarCodigos(resultado) {
       codigo.appendChild(el("span", "excel-dice", ` (Excel: ${f.codigoExcel})`));
     }
     tr.appendChild(codigo);
+    const accion = el("td", "accion");
+    if (f.estado !== "ok") {
+      const quitar = el("button", "mini", f.estado === "distinto" ? "El Excel está bien" : "Borrar");
+      quitar.title = "Borra de la página el código guardado. No cambia el Excel ni AX.";
+      quitar.addEventListener("click", () => {
+        // Sin código en el Excel ni en la página, el asiento vuelve a salir como pendiente.
+        if (f.estado === "falta" && !confirm(
+          `El Excel todavía no tiene el código ${f.lote} (${f.hoja} fila ${f.fila}).\n\n` +
+          "Si lo borras, la fila vuelve a quedar sin lote y podrías aplicarla dos veces en AX. ¿Borrarlo?")) return;
+        borrarAlertas(resultado, [f]);
+      });
+      accion.appendChild(quitar);
+    }
+    tr.appendChild(accion);
   }
-  caja.appendChild(tabla);
+  const marco = el("div", "marco-tabla");
+  marco.appendChild(tabla);
+  caja.appendChild(marco);
+}
+
+// Explica las alertas y permite resolverlas todas juntas.
+function panelAlertas(resultado, distintas, perdidas) {
+  const panel = el("div", "panel-alertas");
+  const grupo = (filas, texto, boton) => {
+    if (!filas.length) return;
+    const linea = el("div", "linea-alerta");
+    const b = el("button", "mini", boton);
+    b.addEventListener("click", () => borrarAlertas(resultado, filas));
+    linea.append(el("p", "", texto), b);
+    panel.appendChild(linea);
+  };
+  grupo(distintas,
+    `${distintas.length === 1 ? "1 código no coincide" : `${distintas.length} códigos no coinciden`} ` +
+    "con el Excel. Si lo corregiste a mano, el del Excel es el bueno y puedes borrar la alerta. Si no, " +
+    "copia el código de la tabla y pégalo en el Excel.",
+    distintas.length === 1 ? "El Excel está bien: borrar" : `El Excel está bien: borrar las ${distintas.length}`);
+  grupo(perdidas,
+    `${perdidas.length === 1 ? "1 código es de una fila que ya no encuentro" : `${perdidas.length} códigos son de filas que ya no encuentro`} ` +
+    "en este Excel: la eliminaron o le cambiaron más de un dato. Comprueba que cargaste el Excel correcto.",
+    perdidas.length === 1 ? "Borrar" : `Borrar los ${perdidas.length}`);
+  return panel;
+}
+
+function panelBorradas(borradas) {
+  const det = el("details", "borradas");
+  det.appendChild(el("summary", "", `Alertas borradas (${borradas.length})`));
+  for (const b of borradas) {
+    const linea = el("div", "linea-alerta");
+    const volver = el("button", "mini", "Restaurar");
+    volver.addEventListener("click", () => restaurarAlertas([b.clave]));
+    linea.append(el("p", "", `${b.lote} · ${b.hoja} · ${b.fecha} · ${b.concepto} · ${formatoMonto.format(b.monto)}`), volver);
+    det.appendChild(linea);
+  }
+  return det;
 }
 
 // --------------------------------------------------- registro de overnights
@@ -523,8 +673,14 @@ const claveRegistro = (empresa, f) => {
 const estaRegistrado = (f) => localStorage.getItem(claveRegistro(f.clave_empresa, f)) === "1";
 
 function guardarRegistro(resultado, archivo) {
-  localStorage.setItem(`${PREFIJO_REGMES}${resultado.periodo}:${resultado.empresa}`, JSON.stringify({
-    archivo, cargado: new Date().toISOString(), filas: resultado.registro_overnight || [],
+  const clave = `${PREFIJO_REGMES}${resultado.periodo}:${resultado.empresa}`;
+  const previo = JSON.parse(localStorage.getItem(clave) || "null");
+  if (!archivo && !previo) return; // la quitaron del registro: no se vuelve a agregar
+  localStorage.setItem(clave, JSON.stringify({
+    // Sin archivo: se recalculó lo ya cargado (una clasificación a mano).
+    archivo: archivo ?? previo.archivo,
+    cargado: archivo ? new Date().toISOString() : previo.cargado,
+    filas: resultado.registro_overnight || [],
   }));
 }
 
@@ -898,37 +1054,55 @@ $("reg-procesar").addEventListener("click", async () => {
   estadoRegistro(texto, problemas.length > 0 && !hechos.length);
 });
 
+// ---------------------------------------------------------------- filtros
+let filtro = "todos";
+const FILTROS = {
+  todos: ["Todos", () => true],
+  pendientes: ["Por aplicar", (r, a) => !estaAplicado(r.empresa, a)],
+  avisos: ["Por revisar", (r, a) => a.avisos.length > 0 || a.lineas.some((l) => l.falta_cuenta)],
+  aplicados: ["Aplicados", (r, a) => estaAplicado(r.empresa, a)],
+};
+
+function barraFiltros(resultado) {
+  const barra = el("div", "filtros");
+  for (const [clave, [nombre, pasa]] of Object.entries(FILTROS)) {
+    const n = resultado.asientos.filter((a) => pasa(resultado, a)).length;
+    const b = el("button", `filtro ${filtro === clave ? "activo" : ""}`, `${nombre} (${n})`);
+    b.setAttribute("aria-pressed", filtro === clave);
+    b.addEventListener("click", () => { filtro = clave; mostrar(resultado); });
+    barra.appendChild(b);
+  }
+  return barra;
+}
+
 function mostrar(resultado) {
+  const altura = window.scrollY; // al redibujar, la página no debe saltar
   reubicarCorregidas(resultado);
   actualizarResumen(resultado);
+  mostrarSinReconocer(resultado);
   const cont = $("asientos");
   cont.innerHTML = "";
   for (const h of resultado.hojas_faltantes || []) {
     cont.appendChild(el("p", "aviso", `La hoja "${h}" está configurada pero no existe en este Excel.`));
   }
   if (!resultado.asientos.length) {
-    cont.appendChild(el("p", "vacio", "No hay filas azules pendientes en este mes."));
+    cont.appendChild(el("p", "vacio", resultado.no_reconocidas.length
+      ? "Todavía no hay asientos: clasifica las filas de arriba."
+      : "No hay filas azules pendientes en este mes."));
+  } else {
+    const titulo = el("div", "titulo-asientos");
+    titulo.append(el("h2", "", "Asientos"), barraFiltros(resultado));
+    cont.appendChild(titulo);
+    let vistos = 0;
+    resultado.asientos.forEach((a, i) => {
+      if (!FILTROS[filtro][1](resultado, a)) return;
+      vistos++;
+      cont.appendChild(tarjeta(resultado, a, i + 1));
+    });
+    if (!vistos) cont.appendChild(el("p", "vacio", "No hay asientos en este filtro."));
   }
-  resultado.asientos.forEach((a, i) => cont.appendChild(tarjeta(resultado, a, i + 1)));
   mostrarCodigos(resultado);
-
-  const nr = $("no-reconocidas");
-  nr.innerHTML = "";
-  nr.hidden = !resultado.no_reconocidas.length;
-  if (resultado.no_reconocidas.length) {
-    nr.appendChild(el("h2", "", "Filas azules que no reconocí"));
-    nr.appendChild(el("p", "sub", "No calzan con Overnight, BCR ni Cambio de moneda. Aplícalas a mano."));
-    const tabla = el("table", "lineas");
-    const cab = tabla.createTHead().insertRow();
-    for (const c of ["Hoja", "Fila", "Fecha", "Concepto", "Lado", "Monto"]) cab.appendChild(el("th", "", c));
-    const cuerpo = tabla.createTBody();
-    for (const o of resultado.no_reconocidas) {
-      const f = cuerpo.insertRow();
-      for (const v of [o.hoja, o.fila, o.fecha, o.concepto, o.lado]) f.appendChild(el("td", "", String(v)));
-      f.appendChild(el("td", "num", formatoMonto.format(o.monto)));
-    }
-    nr.appendChild(tabla);
-  }
+  window.scrollTo(0, altura);
 }
 
 iniciar().catch((err) => {

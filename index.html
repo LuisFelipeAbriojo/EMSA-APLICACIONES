@@ -35,9 +35,9 @@
   <main>
    <div id="vista-asientos" class="vista">
     <section class="panel">
-      <label class="campo">
-        <span>Excel de la empresa</span>
-        <input type="file" id="archivo" accept=".xlsx">
+      <label class="zona-archivo" id="zona-archivo">
+        <input type="file" id="archivo" accept=".xlsx" aria-label="Excel de la empresa">
+        <span id="nombre-archivo">Arrastra el Excel aquí o haz clic para elegirlo</span>
       </label>
       <label class="campo">
         <span>Empresa</span>
@@ -53,9 +53,9 @@
     <p id="estado" class="estado">Preparando Python en el navegador (solo la primera vez tarda unos segundos)…</p>
 
     <section id="resumen" class="resumen" hidden></section>
+    <section id="no-reconocidas" hidden></section>
     <section id="asientos"></section>
     <section id="codigos" hidden></section>
-    <section id="no-reconocidas" hidden></section>
    </div>
 
    <div id="vista-registro" class="vista" hidden>
@@ -86,9 +86,11 @@
    </div>
   </main>
 
-  <div id="aviso-copia" class="aviso-copia" hidden>Copiado</div>
+  <dialog id="clasificador" class="clasificador" aria-label="Clasificar fila"></dialog>
+  <div id="aviso-copia" class="aviso-copia" role="status" hidden>Copiado</div>
 
   <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
-  <script>document.write('<script src="web/app.js?v=' + VERSION + '"><\/script>');</script>
+  <script>document.write('<script src="web/app.js?v=' + VERSION + '"><\/script>'
+    + '<script src="web/clasificar.js?v=' + VERSION + '"><\/script>');</script>
 </body>
 </html>

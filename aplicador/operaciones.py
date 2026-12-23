@@ -35,8 +35,16 @@ def tipo_de(concepto: str) -> str | None:
     return None
 
 
+def _id(m: Movimiento) -> tuple[str, int]:
+    return (m.hoja, m.fila)
+
+
+def _lado(m: Movimiento) -> str:
+    return "DEBE" if m.es_entrada else "HABER"
+
+
 class _Contexto:
-    def __init__(self, por_hoja, cfg, empresa):
+    def __init__(self, por_hoja, cfg, empresa, manuales=()):
         self.cfg = cfg
         self.emp = cfg["empresas"][empresa]
         self.hojas = self.emp["hojas"]
@@ -46,7 +54,89 @@ class _Contexto:
         self.iniciales = cfg["iniciales"]
         self.todos = [m for movs in por_hoja.values() for m in movs]
         self.usados: set[tuple[str, int]] = set()
-        self.cargo_de = emparejar_overnights(self.todos)
+        # Lo que el usuario clasificó a mano manda sobre la glosa.
+        self.forzado: dict[tuple[str, int], str] = {}  # fila -> tipo
+        self.manual_de: dict[tuple[str, int], dict] = {}  # fila -> clasificación
+        self.par: dict[tuple[str, int], Movimiento] = {}  # fila -> su otra fila
+        self.cargo_fijo: dict[tuple[str, int], Movimiento] = {}  # abono -> cargo
+        self.manuales_invalidos: list[dict] = []
+        for manual in manuales:
+            motivo = self._aplicar_manual(manual)
+            if motivo:
+                self.manuales_invalidos.append({**manual, "motivo": motivo})
+        self.cargo_de = emparejar_overnights(self.todos, self.tipo, self.cargo_fijo)
+
+    # -- clasificación a mano ------------------------------------------------
+    def tipo(self, m: Movimiento) -> str | None:
+        return self.forzado.get(_id(m)) or tipo_de(m.concepto)
+
+    def _ubicar(self, ref: dict, tomadas: set) -> Movimiento | None:
+        """La fila del Excel que el usuario clasificó. Se busca por contenido,
+        no por número, para que valga aunque se inserten filas. Si solo se
+        corrigió la glosa, también se reconoce (si no hay dudas)."""
+        def igual(m):
+            return (m.hoja == ref["hoja"] and fmt.fecha_linea(m.fecha) == ref["fecha"]
+                    and _lado(m) == ref["lado"]
+                    and abs(m.monto - float(ref["monto"])) < 0.005)
+        parecidas = [m for m in self.todos if igual(m)]
+        exactas = [m for m in parecidas
+                   if m.concepto == ref["concepto"] and _id(m) not in tomadas]
+        if exactas:
+            return next((m for m in exactas if m.fila == ref.get("fila")), exactas[0])
+        if len(parecidas) == 1 and _id(parecidas[0]) not in tomadas:
+            return parecidas[0]
+        return None
+
+    def _aplicar_manual(self, manual: dict) -> str | None:
+        """Registra una clasificación; devuelve el motivo si no se puede."""
+        tipo, tomadas, movs = manual.get("tipo"), set(self.manual_de), []
+        if tipo not in ARMADORES:
+            return "Tipo de operación desconocido."
+        if len(manual["filas"]) not in (1, 2):
+            return "Una operación lleva una o dos filas."
+        for ref in manual["filas"]:
+            m = self._ubicar(ref, tomadas)
+            if m is None:
+                return (f"No encontré en el Excel la fila de {ref['hoja']} del "
+                        f"{ref['fecha']} por {float(ref['monto']):,.2f}.")
+            tomadas.add(_id(m))
+            movs.append(m)
+        if len(movs) == 2:
+            motivo = self._motivo_invalido(tipo, *movs)
+            if motivo:
+                return motivo
+            a, b = movs
+            if tipo == "OVERNIGHT":
+                abono, cargo = (a, b) if a.es_entrada else (b, a)
+                self.cargo_fijo[_id(abono)] = cargo
+            else:
+                self.par[_id(a)], self.par[_id(b)] = b, a
+        for m in movs:
+            self.forzado[_id(m)] = tipo
+            self.manual_de[_id(m)] = manual
+        return None
+
+    def _motivo_invalido(self, tipo, a: Movimiento, b: Movimiento) -> str | None:
+        if a.es_entrada == b.es_entrada:
+            return "Las dos filas van en el mismo sentido: una debe entrar y la otra salir."
+        if tipo == "OVERNIGHT":
+            abono, cargo = (a, b) if a.es_entrada else (b, a)
+            if a.hoja != b.hoja:
+                return "El cargo y el abono de un overnight van en la misma pestaña."
+            if cargo.fecha > abono.fecha or cargo.haber > abono.debe:
+                return "El cargo tiene que ser anterior al abono y no mayor que él."
+            return None
+        if a.hoja == b.hoja:
+            return "Las dos filas son de la misma cuenta."
+        if (self.moneda(a) == self.moneda(b)) == (tipo == "CAMBIO"):
+            return ("Un cambio de moneda va entre soles y dólares." if tipo == "CAMBIO"
+                    else "Las dos cuentas tienen que ser de la misma moneda.")
+        return None
+
+    def dato_manual(self, m: Movimiento, clave: str) -> str | None:
+        """Tasa o TC escrito a mano ("4.10"), si es un número válido."""
+        texto = str(self.manual_de.get(_id(m), {}).get(clave) or "").strip()
+        return texto if re.fullmatch(r"\d+(\.\d+)?", texto) and float(texto) else None
 
     def banco(self, m: Movimiento) -> str:
         return self.hojas[m.hoja]["banco"]
@@ -60,7 +150,8 @@ class _Contexto:
                 self.usados.add((m.hoja, m.fila))
 
     def libre(self, m: Movimiento) -> bool:
-        return (m.hoja, m.fila) not in self.usados and not m.codigo
+        return (_id(m) not in self.usados and _id(m) not in self.par
+                and not m.codigo)
 
     def descripcion(self, m: Movimiento, texto: str) -> str:
         return f"{fmt.fecha_corta(m.fecha)} {self.iniciales} {texto}"
@@ -105,7 +196,7 @@ def _origen(*movs, referencia: bool = False) -> list[dict]:
     consultaron (el cargo de un abono) y que no reciben el código de lote."""
     return [{"hoja": m.hoja, "fila": m.fila, "fecha": fmt.fecha_linea(m.fecha),
              "concepto": m.concepto, "monto": m.monto,
-             "lado": "DEBE" if m.es_entrada else "HABER",
+             "lado": _lado(m),
              "referencia": referencia}
             for m in movs if m is not None]
 
@@ -128,23 +219,28 @@ def _tasa_concepto(concepto: str) -> float | None:
         return None
 
 
-def _parece_overnight(m: Movimiento) -> bool:
+def _parece_overnight(m: Movimiento, tipo_fila=None) -> bool:
     """Por la glosa, o una fila pintada que no calza con otro tipo (glosa
     mal escrita)."""
-    tipo = tipo_de(m.concepto)
+    tipo = tipo_fila(m) if tipo_fila else tipo_de(m.concepto)
     return tipo == "OVERNIGHT" or (tipo is None and m.azul)
 
 
-def emparejar_overnights(todos: list[Movimiento]) -> dict:
+def emparejar_overnights(todos: list[Movimiento], tipo_fila=None,
+                         fijos: dict | None = None) -> dict:
     """Para cada abono de overnight, su cargo: misma pestaña, el cargo antes y
     por menos, con un interés que da una tasa anual razonable. Se prefiere el
     de la misma glosa ("DEL x AL y"), el que tiene la tasa del concepto y el
     más cercano. Cada cargo se usa una sola vez.
+    `fijos` son los pares que el usuario unió a mano: no se tocan.
     Devuelve {(hoja, fila) del abono: cargo}."""
-    abonos = sorted((m for m in todos if m.es_entrada and _parece_overnight(m)),
+    tipo_fila = tipo_fila or (lambda m: tipo_de(m.concepto))
+    pares = dict(fijos or {})
+    usados = {_id(c) for c in pares.values()}
+    abonos = sorted((m for m in todos if m.es_entrada and _id(m) not in pares
+                     and _parece_overnight(m, tipo_fila)),
                     key=lambda m: (m.fecha, m.fila))
-    cargos = [m for m in todos if not m.es_entrada and _parece_overnight(m)]
-    usados, pares = set(), {}
+    cargos = [m for m in todos if not m.es_entrada and _parece_overnight(m, tipo_fila)]
     for a in abonos:
         clave_a = _clave_overnight(a.concepto)
         tasa_a = _tasa_concepto(a.concepto)
@@ -159,7 +255,7 @@ def emparejar_overnights(todos: list[Movimiento]) -> dict:
             if not TASA_MIN <= implicita <= TASA_MAX:
                 continue
             # Ninguno de los dos dice OVERNIGHT: solo si ambos están pintados.
-            if tipo_de(a.concepto) != "OVERNIGHT" and tipo_de(c.concepto) != "OVERNIGHT":
+            if tipo_fila(a) != "OVERNIGHT" and tipo_fila(c) != "OVERNIGHT":
                 if not (a.azul and c.azul):
                     continue
             tasa = tasa_a or _tasa_concepto(c.concepto)
@@ -176,8 +272,12 @@ def emparejar_overnights(todos: list[Movimiento]) -> dict:
 
 def _overnight(ctx: _Contexto, m: Movimiento) -> Asiento:
     avisos = []
-    tasa_txt = RE_TASA.search(m.concepto.upper())
-    tasa = f"{fmt.tasa(tasa_txt.group(1))}% " if tasa_txt else ""
+    cargo = ctx.cargo_de.get(_id(m)) if m.es_entrada else None
+    en_glosa = RE_TASA.search(m.concepto.upper())
+    if not en_glosa and cargo and _id(m) in ctx.manual_de:
+        en_glosa = RE_TASA.search(cargo.concepto.upper())
+    tasa_txt = ctx.dato_manual(m, "tasa") or (en_glosa and en_glosa.group(1))
+    tasa = f"{fmt.tasa(tasa_txt)}% " if tasa_txt else ""
     if not tasa_txt:
         avisos.append("No encontré la tasa en el concepto.")
 
@@ -192,10 +292,15 @@ def _overnight(ctx: _Contexto, m: Movimiento) -> Asiento:
         return Asiento("CARGO OVERNIGHT", desc, lineas, _origen(m), avisos)
 
     # ABONO: vuelve capital + intereses. El capital sale del cargo previo.
-    cargo = ctx.cargo_de.get((m.hoja, m.fila))
     if cargo:
         capital = cargo.haber
-        if _clave_overnight(cargo.concepto) != _clave_overnight(m.concepto):
+        if _id(m) in ctx.cargo_fijo:
+            dias = max((m.fecha - cargo.fecha).days, 1)
+            implicita = (m.debe - capital) / capital * 360 / dias * 100
+            if not TASA_MIN <= implicita <= TASA_MAX:
+                avisos.append(f"Con ese cargo la tasa anual saldría {implicita:.2f}%: "
+                              "revisa que sea el correcto.")
+        elif _clave_overnight(cargo.concepto) != _clave_overnight(m.concepto):
             avisos.append(f"La glosa del cargo ({cargo.hoja} fila {cargo.fila}) no "
                           "coincide con la del abono; lo emparejé por montos. Revísalo.")
     else:
@@ -222,10 +327,38 @@ def _banco_mencionado(concepto: str) -> str | None:
     return encontrado.group(1) if encontrado else None
 
 
+def _avisos_manual(ctx: _Contexto, *movs) -> list[str]:
+    """Lo que conviene revisar en dos filas que el usuario unió a mano."""
+    a, b = movs
+    if a is None or b is None or _id(a) not in ctx.par:
+        return []
+    avisos = []
+    if a.fecha != b.fecha:
+        avisos.append(f"Las filas tienen fechas distintas ({fmt.fecha_linea(a.fecha)} "
+                      f"y {fmt.fecha_linea(b.fecha)}).")
+    for m in movs:
+        if m.codigo:
+            avisos.append(f"{m.hoja} fila {m.fila} ya tiene el lote {m.codigo} en el "
+                          "Excel: revisa que no esté aplicada.")
+    if ctx.moneda(a) == ctx.moneda(b):
+        salida, entrada = (b, a) if a.es_entrada else (a, b)
+        diferencia = round(salida.haber - entrada.debe, 2)
+        if diferencia < 0:
+            avisos.append(f"Entra más de lo que sale ({-diferencia:,.2f}): el asiento "
+                          "no cuadra.")
+        elif diferencia > TOLERANCIA_COMISION:
+            avisos.append(f"La diferencia ({diferencia:,.2f}) es alta para ser una comisión.")
+    return avisos
+
+
 def _traspaso(ctx: _Contexto, m: Movimiento, tipo: str):
     """Busca la otra cuenta de un traspaso entre cuentas propias (mismo día,
     misma moneda, sentido contrario, la salida igual o algo mayor por la
     comisión). Devuelve (salida, entrada); la que no se encuentre es None."""
+    if _id(m) in ctx.par:
+        par = ctx.par[_id(m)]
+        return (par, m) if m.es_entrada else (m, par)
+
     def coincide(mov_concepto: Movimiento, mov_banco: Movimiento) -> bool:
         """¿El banco que nombra un concepto es el de la otra fila?"""
         if tipo != "BCR":
@@ -248,7 +381,7 @@ def _traspaso(ctx: _Contexto, m: Movimiento, tipo: str):
         if (c.hoja == m.hoja or c.fecha != m.fecha or not ctx.libre(c)
                 or c.es_entrada == m.es_entrada
                 or ctx.moneda(c) != ctx.moneda(m)
-                or tipo_de(c.concepto) != tipo):
+                or ctx.tipo(c) != tipo):
             continue
         p = puntaje(c)
         if p is not None:
@@ -269,6 +402,7 @@ def _bcr(ctx: _Contexto, m: Movimiento) -> Asiento:
     salida, entrada = _traspaso(ctx, m, "BCR")
     if salida is None or entrada is None:
         avisos.append(AVISO_SIN_PAR)
+    avisos += _avisos_manual(ctx, salida, entrada)
     moneda = ctx.moneda(m)
 
     banco_sal = ctx.banco(salida) if salida else (mencionado or "?")
@@ -297,13 +431,15 @@ def _reembolso(ctx: _Contexto, m: Movimiento) -> Asiento:
     """Reembolso de caja (T1): de la cuenta BCP a la cuenta BCP caja."""
     salida, entrada = _traspaso(ctx, m, "REEMBOLSO")
     avisos = [] if salida and entrada else [AVISO_SIN_PAR]
+    avisos += _avisos_manual(ctx, salida, entrada)
     desc = ctx.descripcion(m, "REEMBOL CAJA")
     lineas = []
     if entrada:
         lineas.append(ctx.linea_banco(entrada, desc, entrada.debe, entrada=True))
     if salida:
         lineas.append(ctx.linea_banco(salida, desc, salida.haber, entrada=False))
-    if salida and entrada and round(salida.haber - entrada.debe, 2) > 0:
+    if (salida and entrada and _id(m) not in ctx.par
+            and round(salida.haber - entrada.debe, 2) > 0):
         avisos.append("Lo que sale no es igual a lo que entra: revisa los montos.")
     ctx.usar(salida, entrada)
     return Asiento("REEMBOLSO CAJA", desc, lineas, _origen(entrada, salida), avisos)
@@ -325,13 +461,14 @@ def _notas(concepto: str) -> set[str]:
 
 def _cambio(ctx: _Contexto, m: Movimiento) -> Asiento:
     avisos = []
-    tc_txt = _tc(m.concepto)
+    tc_txt = ctx.dato_manual(m, "tc") or _tc(m.concepto)
+    unido = ctx.par.get(_id(m))
     candidatos = []
-    for c in ctx.todos:
+    for c in () if unido else ctx.todos:
         if (c.hoja == m.hoja or c.fecha != m.fecha or not ctx.libre(c)
                 or c.es_entrada == m.es_entrada
                 or ctx.moneda(c) == ctx.moneda(m)
-                or tipo_de(c.concepto) != "CAMBIO"):
+                or ctx.tipo(c) != "CAMBIO"):
             continue
         usd, pen = (m, c) if ctx.moneda(m) == "USD" else (c, m)
         implicito = pen.monto / usd.monto
@@ -342,7 +479,8 @@ def _cambio(ctx: _Contexto, m: Movimiento) -> Asiento:
             # banco y su reverso no se mezclan con el cambio correcto.
             notas_distintas = _notas(m.concepto) != _notas(c.concepto)
             candidatos.append((notas_distintas, error, c.fila, c))
-    par = min(candidatos, key=lambda x: x[:3])[3] if candidatos else None
+    par = unido or (min(candidatos, key=lambda x: x[:3])[3] if candidatos else None)
+    avisos += _avisos_manual(ctx, m, par)
 
     if ctx.moneda(m) == "USD":
         usd, pen = m, par
@@ -352,6 +490,11 @@ def _cambio(ctx: _Contexto, m: Movimiento) -> Asiento:
     if tc_txt is None and usd and pen:
         tc_txt = f"{pen.monto / usd.monto:.4f}"
         avisos.append("El concepto no trae TC: lo calculé con los montos.")
+    elif unido:
+        implicito = pen.monto / usd.monto
+        if abs(implicito - float(tc_txt)) / float(tc_txt) > TOLERANCIA_TC:
+            avisos.append(f"Con esos montos el TC sería {implicito:.4f}, no {tc_txt}: "
+                          "revísalo.")
     if par is None:
         avisos.append("No encontré la otra moneda de este cambio (mismo día, "
                       "sentido contrario). Completa la línea que falta.")
@@ -387,15 +530,17 @@ def registro_overnights(ctx: _Contexto, inicio: date, fin: date) -> list[dict]:
     orden = {h: i for i, h in enumerate(ctx.hojas)}
     filas = []
     for a in ctx.todos:
-        if not (a.es_entrada and inicio <= a.fecha <= fin and _parece_overnight(a)):
+        if not (a.es_entrada and inicio <= a.fecha <= fin
+                and _parece_overnight(a, ctx.tipo)):
             continue
         cargo = ctx.cargo_de.get((a.hoja, a.fila))
-        if cargo is None and tipo_de(a.concepto) != "OVERNIGHT":
+        if cargo is None and ctx.tipo(a) != "OVERNIGHT":
             continue  # fila pintada sin cargo: no es un overnight
         avisos = []
         if cargo:
             capital = cargo.haber
-            if _clave_overnight(cargo.concepto) != _clave_overnight(a.concepto):
+            if (_id(a) not in ctx.cargo_fijo
+                    and _clave_overnight(cargo.concepto) != _clave_overnight(a.concepto)):
                 avisos.append("Glosas distintas entre cargo y abono; emparejado por montos.")
             if cargo.fecha == a.fecha:
                 avisos.append("El cargo y el abono tienen la misma fecha en el Excel.")
@@ -407,7 +552,8 @@ def registro_overnights(ctx: _Contexto, inicio: date, fin: date) -> list[dict]:
         else:
             capital = float(int(a.debe // 1000) * 1000)
             avisos.append("No encontré el cargo: capital estimado redondeando a miles.")
-        tasa = _tasa_concepto(a.concepto) or (cargo and _tasa_concepto(cargo.concepto))
+        tasa = (float(ctx.dato_manual(a, "tasa") or 0) or _tasa_concepto(a.concepto)
+                or (cargo and _tasa_concepto(cargo.concepto)))
         if not tasa:
             avisos.append("La glosa no trae la tasa.")
         moneda = ctx.moneda(a)
@@ -451,8 +597,10 @@ def desde_lectura(anio: int, mes: int) -> date:
 
 
 def procesar(por_hoja: dict[str, list[Movimiento]], cfg: dict, empresa: str,
-             anio: int, mes: int) -> dict:
-    ctx = _Contexto(por_hoja, cfg, empresa)
+             anio: int, mes: int, manuales=()) -> dict:
+    """`manuales`: lo que el usuario clasificó a mano, como lista de
+    {id, tipo, filas: [{hoja, fila, fecha, concepto, lado, monto}], tasa, tc}."""
+    ctx = _Contexto(por_hoja, cfg, empresa, manuales)
     inicio, fin = rango_mes(anio, mes)
 
     # Mismo orden que el Excel: pestaña por pestaña y de arriba hacia abajo.
@@ -469,12 +617,16 @@ def procesar(por_hoja: dict[str, list[Movimiento]], cfg: dict, empresa: str,
     for m in pendientes:
         if (m.hoja, m.fila) in ctx.usados:
             continue
-        tipo = tipo_de(m.concepto)
+        tipo = ctx.tipo(m)
         if tipo is None:
             ctx.usar(m)
             no_reconocidas.append(_origen(m)[0])
             continue
-        asientos.append(ARMADORES[tipo](ctx, m))
+        asiento = ARMADORES[tipo](ctx, m)
+        asiento.manual = next(
+            (ctx.manual_de[k]["id"] for o in asiento.origen if not o["referencia"]
+             and (k := (o["hoja"], o["fila"])) in ctx.manual_de), None)
+        asientos.append(asiento)
 
     return {
         "empresa": empresa,
@@ -490,5 +642,10 @@ def procesar(por_hoja: dict[str, list[Movimiento]], cfg: dict, empresa: str,
                        for m in ctx.todos
                        if m.codigo and inicio <= m.fecha <= fin],
         "no_reconocidas": no_reconocidas,
+        "manuales_invalidos": ctx.manuales_invalidos,
+        # Todas las filas leídas (también las previas, por los cargos de
+        # overnight) para poder elegir a mano con cuál va cada una.
+        "movimientos": [{**_origen(m)[0], "codigo": m.codigo, "azul": m.azul}
+                        for m in ctx.todos if m.fecha <= fin],
         "registro_overnight": registro_overnights(ctx, inicio, fin),
     }

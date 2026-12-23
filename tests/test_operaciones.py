@@ -41,11 +41,18 @@ def mov(hoja, fila, dia, concepto, debe=0.0, haber=0.0, azul=True, codigo=None, 
                       codigo, azul)
 
 
-def correr(movs):
+def correr(movs, manuales=()):
     por_hoja = {}
     for m in movs:
         por_hoja.setdefault(m.hoja, []).append(m)
-    return procesar(por_hoja, CFG, "ONE", 2026, 12)
+    return procesar(por_hoja, CFG, "ONE", 2026, 12, manuales)
+
+
+def manual(tipo, *movs, **extra):
+    return {"id": "x1", "tipo": tipo, **extra, "filas": [
+        {"hoja": m.hoja, "fila": m.fila, "fecha": fmt.fecha_linea(m.fecha),
+         "concepto": m.concepto, "monto": m.monto,
+         "lado": "DEBE" if m.es_entrada else "HABER"} for m in movs]}
 
 
 class Formato(unittest.TestCase):
@@ -240,6 +247,78 @@ class Asientos(unittest.TestCase):
         self.assertEqual(r["asientos"], [])
         self.assertEqual([o["fila"] for o in r["no_reconocidas"]], [4])
         self.assertEqual(r["aplicadas"], 1)
+
+
+class ClasificacionManual(unittest.TestCase):
+    def test_bcr_con_glosas_ilegibles(self):
+        a = mov("BCP$", 1, 3, "XX 991", debe=5000)
+        b = mov("BBVA$", 2, 3, "ABONO VARIOS", haber=5007.5, azul=False)
+        self.assertEqual(len(correr([a, b])["no_reconocidas"]), 1)
+        r = correr([a, b], [manual("BCR", a, b)])
+        x, = r["asientos"]
+        self.assertEqual(r["no_reconocidas"], [])
+        self.assertEqual((x["descripcion"], x["manual"], x["avisos"]),
+                         ("031226 LA BCR DEL BBVA AL BCP $5K", "x1", []))
+        self.assertEqual([(l["debito"], l["credito"]) for l in x["lineas"]],
+                         [(7.5, None), (None, 5007.5), (5000, None)])
+
+    def test_la_fila_unida_a_mano_no_la_toma_otro_asiento(self):
+        raro = mov("BCP$", 9, 3, "???", debe=5000)
+        s1 = mov("BBVA$", 2, 3, "BCR AL BCP", haber=5000)
+        auto = mov("BCP$", 1, 3, "BCR DEL BBVA", debe=5000)
+        r = correr([auto, raro, s1], [manual("BCR", raro, s1)])
+        filas = [[(o["hoja"], o["fila"]) for o in a["origen"]] for a in r["asientos"]]
+        self.assertEqual(filas, [[("BCP$", 1)], [("BBVA$", 2), ("BCP$", 9)]])
+        self.assertTrue(r["asientos"][0]["avisos"])
+
+    def test_cambio_y_tc_escrito(self):
+        u = mov("BCP$", 1, 3, "??", haber=1000)
+        s = mov("BCP S", 2, 3, "??", debe=3400)
+        a, = correr([u, s], [manual("CAMBIO", u, s)])["asientos"]
+        self.assertEqual(a["descripcion"], "031226 LA CAMBIO MONEDA TC 3.4000 $1K")
+        a, = correr([u, s], [manual("CAMBIO", u, s, tc="3.9")])["asientos"]
+        self.assertIn("3.4000", a["avisos"][0])
+
+    def test_overnight_abono_con_su_cargo(self):
+        c = mov("BCP S", 1, 1, "??", haber=350000)
+        o = mov("BCP S", 2, 2, "!!", debe=350039.07)
+        r = correr([c, o], [manual("OVERNIGHT", o, c, tasa="4.10")])
+        cargo, abono = r["asientos"]
+        self.assertEqual(cargo["descripcion"], "011226 LA CARGO OVERNIGHT 4.1% S/350K")
+        self.assertEqual(abono["descripcion"], "021226 LA ABONO OVERNIGHT 4.1% S/350K")
+        self.assertEqual(abono["lineas"][0]["credito"], 39.07)
+        self.assertEqual(cargo["manual"], abono["manual"])
+        reg, = r["registro_overnight"]
+        self.assertEqual((reg["capital"], reg["tasa"], reg["avisos"]), (350000, "4.10%", []))
+
+    def test_solo_el_tipo_busca_la_pareja(self):
+        a = mov("BCP$", 1, 3, "??", debe=5000)
+        b = mov("BBVA$", 2, 3, "BCR AL BCP", haber=5000)
+        x, = correr([a, b], [manual("BCR", a)])["asientos"]
+        self.assertEqual(len(x["origen"]), 2)
+
+    def test_sigue_valiendo_si_la_fila_se_mueve_o_corrigen_la_glosa(self):
+        a = mov("BCP$", 1, 3, "??", debe=5000)
+        b = mov("BBVA$", 2, 3, "??", haber=5000)
+        m = manual("BCR", a, b)
+        a.fila, b.fila, b.concepto = 11, 12, "OTRA GLOSA"
+        self.assertEqual(len(correr([a, b], [m])["asientos"]), 1)
+
+    def test_invalidas_se_informan_y_no_se_aplican(self):
+        a = mov("BCP$", 1, 3, "??", debe=5000)
+        b = mov("BBVA S", 2, 3, "??", haber=5000)
+        c = mov("BBVA$", 3, 3, "??", debe=5000)
+        for m in (manual("BCR", a, b), manual("BCR", a, c), manual("CAMBIO", a, c),
+                  manual("BCR", mov("BCP$", 8, 9, "NO ESTA", debe=1))):
+            r = correr([a, b, c], [m])
+            self.assertEqual(len(r["manuales_invalidos"]), 1)
+            self.assertEqual((r["asientos"], len(r["no_reconocidas"])), ([], 3))
+
+    def test_montos_que_no_cuadran_avisan(self):
+        a = mov("BCP$", 1, 3, "??", debe=5000)
+        b = mov("BBVA$", 2, 4, "??", haber=4000, codigo="OSAC-5")
+        x, = correr([a, b], [manual("BCR", a, b)])["asientos"]
+        self.assertEqual(len(x["avisos"]), 3)
 
 
 class ExcelRegistro(unittest.TestCase):
