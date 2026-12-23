@@ -158,11 +158,34 @@ class Comparacion(unittest.TestCase):
         r, = actualizar([cuenta([(dia(3), "N", 5.0, 0.0)], 1156.0)], {"BCP$": filas})
         self.assertEqual((r["posterior"], r["diferencia"]), (None, 0.0))
 
+    def test_bcp_trae_el_dia_completo(self):
+        reales = [*self.REALES, (dia(3), "OVERNIGHT", 70.0, 0.0), (dia(3), "LOTE", 0.0, 9.0)]
+        filas, linea = hoja_bcp(reales)
+        filas[5] += ["OSAC-1"]  # el lote del OVERNIGHT, después de SALDO
+        r, = actualizar([cuenta([(dia(3), "N", 90.0, 0.0)], 1301.0)], {"BCP$": (filas, linea)})
+        self.assertEqual(r["diferencia"], 0.0)
+        self.assertEqual((r["bloque"]["inicio"], r["bloque"]["ultima"]), (6, 7))
+        self.assertEqual([(f["fila"], f["glosa"], f["otras"]) for f in r["bloque"]["filas"]],
+                         [(6, "OVERNIGHT", {6: "OSAC-1"}), (7, "LOTE", {})])
+        # Una nota en medio del día se perdería al pegar encima: no hay bloque.
+        filas, linea = hoja_bcp([*reales[:3], (None, "NOTA", 0.0, 0.0)])
+        r, = actualizar([cuenta([(dia(3), "N", 90.0, 0.0)], 1310.0)], {"BCP$": (filas, linea)})
+        self.assertIsNone(r["bloque"])
+
     def test_pendiente_bajo_la_linea(self):
         r = self.uno([(dia(3), "PROV TLC 1", 0.0, 30.0)], 1120.0,
                      pendientes=[(dia(3), "LOTE", 0.0, 30.0), (dia(14), "PLANILLA", 0.0, 99.0)])
         m, = r["movs"]
-        self.assertEqual((m["estado"], m["pendiente"]["fila"], m["sugerida"]), ("nuevo", 9, "LOTE"))
+        self.assertEqual((m["estado"], m["pendiente"]["fila"], m["sugerida"]), ("nuevo", 9, "LOTE PROV TLC 1"))
+
+    def test_glosa_de_los_lotes(self):
+        casos = {("LOTE", "PROV TLC 6884"): "LOTE PROV TLC 6884",
+                 ("LOTE DEVOLUCIONES", "PROV TLC 12"): "LOTE DEVOLUCIONES PROV TLC 12",
+                 ("LOTE / PROV TLC 12", "PROV TLC 12"): "LOTE / PROV TLC 12",
+                 ("COMPRA RMSA", "PROV TLC 12"): "COMPRA RMSA",
+                 ("LOTE", "CASH BBVA.PAP"): "LOTE"}
+        for (concepto, glosa), queda in casos.items():
+            self.assertEqual(b._glosa_pendiente(concepto, glosa), queda)
 
     def test_archivo_mas_antiguo_que_la_hoja(self):
         r = self.uno([(dia(1), "A", 100.0, 0.0)], 1100.0)

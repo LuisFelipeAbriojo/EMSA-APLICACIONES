@@ -86,6 +86,14 @@ La tabla se usa como Excel: se selecciona con el mouse (o Mayús y flechas), se
 copia con Ctrl+C, doble clic cambia una glosa y Supr quita filas. Al copiar van
 las glosas cambiadas; el N° de operación va aparte para no pisar el SALDO.
 
+En el BCP se arma el **día completo**: lo que ya estaba (con su glosa) y lo
+nuevo, primero los abonos y luego los cargos, de mayor a menor, para pegarlo
+encima. Avisa si una fila con color o con lote cambia de lugar, porque eso no
+se mueve al pegar. La otra opción inserta solo lo nuevo en su sitio. En el BBVA
+va lo nuevo al final, por número de movimiento.
+
+A los lotes del BCP se les agrega la glosa del banco: `LOTE PROV TLC 6884`.
+
 No escribe en ningún archivo. El ITF de un abono del BBVA va en su misma fila
 y el de un cargo, en una fila aparte.
 

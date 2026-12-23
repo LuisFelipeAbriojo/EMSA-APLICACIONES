@@ -9,7 +9,8 @@ let numeroArchivo = 0;
 let bancosHechos = new Set();
 // Glosas editadas y filas apagadas a mano, para no perderlas al sumar archivos.
 let bancosEditados = new Map();
-const claveMov = (c, m) => [c.clave, m.fecha, m.glosa, m.debe, m.haber, m.operacion].join("|");
+let modosBancos = new Map(); // cuenta -> "dia" o "nuevo" (solo BCP)
+const claveMov = (c, m) => [c.clave, m.enHoja ? `hoja${m.fila}` : "", m.fecha, m.glosa, m.debe, m.haber, m.operacion].join("|");
 function recordarMov(c, m, cambio) {
   Object.assign(m, cambio);
   bancosEditados.set(claveMov(c, m), { ...bancosEditados.get(claveMov(c, m)), ...cambio });
@@ -42,6 +43,7 @@ $("ban-limpiar").addEventListener("click", () => {
   bancosCargados = [];
   bancosHechos = new Set();
   bancosEditados = new Map();
+  modosBancos = new Map();
   for (const id of ["ban-archivos-lista", "ban-resumen", "ban-cuentas"]) $(id).innerHTML = "";
   $("ban-resumen").hidden = $("ban-limpiar").hidden = true;
   prepararBancos();
@@ -118,8 +120,43 @@ function compararBancos() {
       Object.assign(m, bancosEditados.get(claveMov(c, m)));
     }
   }
+  for (const c of r.cuentas) {
+    if (!c.bloque) continue;
+    c.modo = modosBancos.get(c.clave) || "dia";
+    for (const f of c.bloque.filas) {
+      Object.assign(f, { enHoja: true, incluir: true, texto: f.glosa });
+      Object.assign(f, bancosEditados.get(claveMov(c, f)));
+    }
+  }
   mostrarBancos(r.cuentas);
 }
+
+// -------------------------------------------------- orden del día (BCP)
+// Primero los abonos y luego los cargos, de mayor a menor, por día. Los cargos
+// que ya estaban conservan su orden y los nuevos se acomodan entre ellos. En
+// "solo lo nuevo" no se mueve nada de la hoja.
+const claveDia = (m) => m.fecha.split("/").reverse().join("");
+function ordenarDia(c) {
+  const nuevos = c.movs.filter(esDeLaTabla);
+  if (!c.bloque) return nuevos;
+  const importe = (m) => (m.debe > 0 ? m.debe : m.haber);
+  const va = (x, y) => claveDia(x).localeCompare(claveDia(y))
+    || (y.debe > 0) - (x.debe > 0) || importe(y) - importe(x);
+  let lista = [...c.bloque.filas];
+  if (c.modo === "dia") {
+    // Los abonos quedan estrictamente ordenados; sort es estable.
+    lista.sort((x, y) => claveDia(x).localeCompare(claveDia(y)) || (y.debe > 0) - (x.debe > 0)
+      || (x.debe > 0 ? importe(y) - importe(x) : 0));
+  }
+  for (const m of [...nuevos].sort(va)) {
+    let i = lista.findIndex((x) => va(m, x) < 0);
+    if (i < 0) i = lista.length;
+    lista.splice(i, 0, m);
+  }
+  return lista;
+}
+// Lo que se pega: el día entero, o solo lo nuevo.
+const paraPegar = (c) => ordenarDia(c).filter((m) => m.incluir && (c.modo === "dia" || !m.enHoja));
 
 // ------------------------------------------------------------------ cuentas
 const letraColumna = (i) => (i >= 26 ? String.fromCharCode(64 + Math.floor(i / 26)) : "") + String.fromCharCode(65 + (i % 26));
@@ -228,7 +265,15 @@ function tarjetaCuenta(c, alCambiar) {
     cuerpo.appendChild(el("p", "sub ayuda-tabla",
       "Selecciona con el mouse como en Excel y copia con Ctrl+C. Doble clic en una glosa para cambiarla."));
   }
-  cuerpo.append(tablaCuenta(c, refrescar), pasos);
+  const zonaTabla = el("div");
+  const pintarTabla = () => zonaTabla.replaceChildren(tablaCuenta(c, refrescar));
+  if (c.bloque) cuerpo.appendChild(elegirModo(c, () => { pintarTabla(); refrescar(); }));
+  else if (c.banco === "BCP" && !c.posterior && elegidos(c).length) {
+    cuerpo.appendChild(el("p", "aviso", "En medio de este día hay una fila que no es un movimiento, así que no armé "
+      + "el día completo para no borrarla. Abajo está solo lo nuevo, para pegar al final."));
+  }
+  pintarTabla();
+  cuerpo.append(zonaTabla, pasos);
 
   const ya = c.movs.filter((m) => m.estado === "ya" && !m.dudoso);
   if (ya.length || c.sin_banco.length) {
@@ -248,13 +293,35 @@ function tarjetaCuenta(c, alCambiar) {
   return art;
 }
 
+function elegirModo(c, alCambiar) {
+  const barra = el("div", "filtros modos");
+  const opciones = { dia: "Día completo, para pegar encima", nuevo: "Solo lo nuevo, para insertar" };
+  for (const [modo, nombre] of Object.entries(opciones)) {
+    const b = el("button", "filtro", nombre);
+    b.dataset.modo = modo;
+    b.addEventListener("click", () => {
+      c.modo = modo;
+      modosBancos.set(c.clave, modo);
+      pintar();
+      alCambiar();
+    });
+    barra.appendChild(b);
+  }
+  const pintar = () => barra.querySelectorAll("button").forEach((b) => {
+    b.classList.toggle("activo", b.dataset.modo === c.modo);
+    b.setAttribute("aria-pressed", b.dataset.modo === c.modo);
+  });
+  pintar();
+  return barra;
+}
+
 // ------------------------------------------------- tabla estilo Excel
 const esDeLaTabla = (m) => m.estado === "nuevo" || m.dudoso;
 const COLUMNAS_BANCO = ["FECHA", "CONCEPTO", "DEBE", "HABER", "OPERACION"];
 let seleccion = null; // { soltar(): borra la selección de la tabla donde está }
 
 function tablaCuenta(c, alCambiar) {
-  const movs = c.movs.filter(esDeLaTabla);
+  const movs = ordenarDia(c);
   if (!movs.length) return el("p", "vacio", "No hay movimientos nuevos en este archivo.");
   const marco = el("div", "marco-tabla");
   const tabla = el("table", "lineas tabla-banco");
@@ -320,17 +387,18 @@ function tablaCuenta(c, alCambiar) {
     if (!s || e.target.closest("input")) return;
     e.preventDefault();
     const marcadas = movs.slice(s.f0, s.f1 + 1);
-    const encendidas = marcadas.filter((m) => m.incluir);
+    const pegables = paraPegar(c);
+    const encendidas = marcadas.filter((m) => pegables.includes(m));
     const lista = encendidas.length ? encendidas : marcadas;
     let columnas = COLUMNAS_BANCO.slice(s.c0, s.c1 + 1);
     // Entre HABER y el N° de operación está el SALDO: juntos lo pisarían.
     const sinOperacion = columnas.length > 1 && columnas.includes("OPERACION") && !operacionEnMedio(c);
     if (sinOperacion) columnas = columnas.filter((x) => x !== "OPERACION");
     e.clipboardData.setData("text/plain", filasParaPegar(c, lista, columnas));
-    const desdeInicio = lista[0] === elegidos(c)[0] && !c.posterior;
+    const desdeInicio = lista[0] === pegables[0] && !c.posterior && c.modo !== "nuevo";
     const avisos = [`Copiado: ${lista.length} ${lista.length === 1 ? "fila" : "filas"}`
-      + (desdeInicio ? `, pega en ${letraColumna(columnaInicial(c, columnas))}${c.ultima_fila + 1}` : "")];
-    if (lista.length < marcadas.length) avisos.push("las quitadas no se copiaron");
+      + (desdeInicio ? `, pega en ${letraColumna(columnaInicial(c, columnas))}${c.bloque ? c.bloque.inicio : c.ultima_fila + 1}` : "")];
+    if (lista.length < marcadas.length) avisos.push(c.modo === "nuevo" ? "lo que ya está en la hoja no se copió" : "las quitadas no se copiaron");
     if (sinOperacion) avisos.push("el N° op. se copia aparte para no pisar el SALDO");
     avisar(`${avisos.join(" · ")}.`);
   });
@@ -356,7 +424,7 @@ function tablaCuenta(c, alCambiar) {
     else if (e.key === "Delete" && ancla) {
       e.preventDefault();
       const s = rango();
-      const lista = movs.slice(s.f0, s.f1 + 1);
+      const lista = movs.slice(s.f0, s.f1 + 1).filter((m) => !m.enHoja);
       const incluir = !lista.some((m) => m.incluir);
       for (const m of lista) recordarMov(c, m, { incluir });
       pintarFilas();
@@ -399,7 +467,8 @@ function tablaCuenta(c, alCambiar) {
   const pintarFilas = () => movs.forEach((m, f) => {
     const tr = cuerpo.rows[f];
     tr.classList.toggle("fuera", !m.incluir);
-    tr.querySelector(".apagar").textContent = m.incluir ? "Quitar" : "Incluir";
+    const boton = tr.querySelector(".apagar");
+    if (boton) boton.textContent = m.incluir ? "Quitar" : "Incluir";
   });
   movs.forEach((m, f) => {
     const tr = cuerpo.insertRow();
@@ -425,14 +494,19 @@ function tablaCuenta(c, alCambiar) {
         : `¿Ya está? Se parece a la fila ${m.fila}, del ${m.fecha_hoja}: ${m.concepto_hoja}`));
     }
     const accion = el("td", "accion");
-    const apagar = el("button", "mini apagar");
-    apagar.title = "Una fila quitada no se copia ni cuenta para el saldo";
-    apagar.addEventListener("click", () => {
-      recordarMov(c, m, { incluir: !m.incluir });
-      pintarFilas();
-      alCambiar();
-    });
-    accion.appendChild(apagar);
+    if (m.enHoja) {
+      tr.classList.add("en-hoja");
+      accion.appendChild(el("span", "detalle", `ya está · fila ${m.fila}`));
+    } else {
+      const apagar = el("button", "mini apagar");
+      apagar.title = "Una fila quitada no se copia ni cuenta para el saldo";
+      apagar.addEventListener("click", () => {
+        recordarMov(c, m, { incluir: !m.incluir });
+        pintarFilas();
+        alCambiar();
+      });
+      accion.appendChild(apagar);
+    }
     tr.append(numero, el("td", "", m.fecha), tdGlosa,
       el("td", "num", m.debe ? formatoMonto.format(m.debe) : ""),
       el("td", "num", m.haber ? formatoMonto.format(m.haber) : ""), el("td", "", m.operacion), accion);
@@ -452,7 +526,7 @@ const columnaInicial = (c, columnas) => Math.min(...columnas.map((x) => columnaH
 
 // Filas separadas por tabulaciones, con las columnas en el orden de la hoja
 // (y vacías las que la hoja tenga en medio).
-function filasParaPegar(c, lista = elegidos(c), pedidas = null) {
+function filasParaPegar(c, lista = paraPegar(c), pedidas = null) {
   const columnas = pedidas || ["FECHA", "CONCEPTO", "DEBE", "HABER", ...(operacionEnMedio(c) ? ["OPERACION"] : [])];
   const valor = {
     FECHA: (m) => m.fecha, CONCEPTO: (m) => celdaSegura(m.texto), OPERACION: (m) => m.operacion,
@@ -463,6 +537,8 @@ function filasParaPegar(c, lista = elegidos(c), pedidas = null) {
   const ini = Math.min(...lugares), fin = Math.max(...lugares);
   return lista.map((m) => {
     const fila = Array(fin - ini + 1).fill("");
+    // Lo que la fila ya tenía en las columnas de en medio se conserva.
+    for (const [k, v] of Object.entries(m.otras || {})) if (k > ini && k < fin) fila[k - ini] = v;
     columnas.forEach((x, k) => { fila[lugares[k] - ini] = valor[x](m); });
     return fila.join("\t");
   }).join("\n");
@@ -482,12 +558,13 @@ function pasosCuenta(c) {
       + "Estos irían en medio: revísalos y colócalos a mano."));
     return caja;
   }
+  if (c.modo === "nuevo") { caja.append(...pasosInsertar(c)); return caja; }
+  if (c.bloque) { caja.append(...pasosDia(c)); return caja; }
   // Se deja al menos una fila vacía encima de la línea roja.
   const insertar = Math.max(0, lista.length - c.libres + 1);
   const ini = columnaInicial(c, ["FECHA", "CONCEPTO", "DEBE", "HABER"]);
   const primera = c.ultima_fila + 1;
-  const ol = el("ol");
-  const paso = (texto, ...extra) => { const li = el("li", "", `${texto} `); li.append(...extra); ol.appendChild(li); };
+  const [ol, paso] = listaDePasos();
   if (insertar) {
     const filas = `${insertar} ${insertar === 1 ? "fila" : "filas"}`;
     paso(c.libres > 0
@@ -500,22 +577,115 @@ function pasosCuenta(c) {
     avisar(`Copiado: pega en ${letraColumna(ini)}${primera}.`);
   });
   paso(`Pega en la celda ${letraColumna(ini)}${primera} de la hoja ${c.hoja}.`, copiarFilas);
-  if (c.col_op != null && !operacionEnMedio(c)) {
-    const copiarOp = el("button", "mini", "Copiar N° de operación");
-    copiarOp.addEventListener("click", () => copiar(lista.map((m) => m.operacion).join("\n")));
-    paso(`Opcional: los números de operación van en ${letraColumna(c.col_op)}${primera}.`, copiarOp);
+  pasoOperacion(c, paso, lista, primera);
+  if (insertar) paso(`Arrastra la fórmula del SALDO desde la fila ${c.ultima_fila} hasta la ${c.linea + insertar}.`);
+  pasosFinales(c, paso, insertar);
+  caja.append(ol, avisoFilas(`la fila ${primera} esté vacía`));
+  return caja;
+}
+
+function listaDePasos() {
+  const ol = el("ol");
+  return [ol, (texto, ...extra) => { const li = el("li", "", `${texto} `); li.append(...extra); ol.appendChild(li); }];
+}
+
+const cuantasFilas = (n) => `${n} ${n === 1 ? "fila" : "filas"}`;
+
+function pasoOperacion(c, paso, lista, primera) {
+  if (c.col_op == null || operacionEnMedio(c)) return;
+  const copiarOp = el("button", "mini", "Copiar N° de operación");
+  copiarOp.addEventListener("click", () => copiar(lista.map((m) => m.operacion).join("\n")));
+  // Si lo que ya estaba tiene números, hay que pegarlos para que no se desfasen.
+  const obligatorio = lista.some((m) => m.enHoja && m.operacion);
+  paso(`${obligatorio ? "Los" : "Opcional: los"} números de operación van en ${letraColumna(c.col_op)}${primera}.`, copiarOp);
+}
+
+const avisoFilas = (comprobar) => el("p", "sub",
+  `Si alguien editó la hoja después de que la descargaste, los números de fila pueden haber cambiado: antes de pegar, mira que ${comprobar}.`);
+
+// BCP, día completo: se pega encima de lo que ya había de ese día.
+function pasosDia(c) {
+  const lista = paraPegar(c);
+  const { inicio, ultima, filas } = c.bloque;
+  const [ol, paso] = listaDePasos();
+  const insertar = Math.max(0, lista.length + 1 - (c.linea - inicio + 1));
+  if (insertar) {
+    paso(c.linea > ultima
+      ? `En la hoja ${c.hoja}, inserta ${cuantasFilas(insertar)} encima de la fila ${c.linea} (la de la línea roja).`
+      : `En la hoja ${c.hoja}, inserta ${cuantasFilas(insertar)} debajo de la fila ${c.linea} y baja la línea roja hasta la última.`);
   }
+  const ini = letraColumna(columnaInicial(c, ["FECHA", "CONCEPTO", "DEBE", "HABER"]));
+  const copiarTodo = el("button", "copiar-filas", `Copiar ${lista.length === 1 ? "la fila" : `las ${lista.length} filas`}`);
+  copiarTodo.addEventListener("click", async () => {
+    // Si había filas vacías en medio, se limpia lo que quedaría de más abajo.
+    const vacias = Math.max(0, ultima - inicio + 1 - lista.length);
+    const ancho = filasParaPegar(c).split("\n")[0].split("\t").length;
+    await copiar(filasParaPegar(c) + `\n${"\t".repeat(ancho - 1)}`.repeat(vacias));
+    avisar(`Copiado: pega en ${ini}${inicio}.`);
+  });
+  paso(`Pega en la celda ${ini}${inicio} de la hoja ${c.hoja}${filas.length
+    ? (filas.length === 1 ? ", encima de la fila que ya estaba" : `, encima de las ${filas.length} filas que ya estaban (${filas[0].fila} a ${ultima})`) : ""}.`, copiarTodo);
+  pasoOperacion(c, paso, lista, inicio);
+  const ini0 = columnaInicial(c, ["FECHA", "CONCEPTO", "DEBE", "HABER"]);
+  const fin0 = Math.max(c.columnas.DEBE, c.columnas.HABER);
+  const movidas = lista.map((m, i) => ({ m, a: inicio + i })).filter(({ m, a }) => m.enHoja && m.fila !== a);
+  const conMarca = movidas.map(({ m, a }) => {
+    const fuera = Object.entries(m.otras).filter(([k]) => k < ini0 || k > fin0);
+    const cosas = [m.pintada && "el color", ...fuera.map(([k, v]) => `${v} (columna ${letraColumna(Number(k))})`)].filter(Boolean);
+    return cosas.length ? `${m.texto}: ${cosas.join(" y ")}, de la fila ${m.fila} a la ${a}` : null;
+  }).filter(Boolean);
+  if (conMarca.length) {
+    const li = el("ul");
+    for (const t of conMarca) li.appendChild(el("li", "", t));
+    paso("Al pegar solo se mueven fecha, glosa y montos. Pasa a su nueva fila, y quítalo de la anterior:", li);
+  }
+  if (insertar) paso(`Arrastra la fórmula del SALDO desde la fila ${c.linea - 1} hasta la ${c.linea + insertar}.`);
+  pasosFinales(c, paso, insertar);
+  return [ol, avisoFilas(filas.length
+    ? `la fila ${filas[0].fila} siga siendo "${filas[0].glosa}"${filas.length > 1 ? ` y la ${ultima} sea la última del día` : ""}`
+    : `la fila ${inicio} esté vacía`)];
+}
+
+// BCP, solo lo nuevo: grupos que se insertan entre lo que ya está, de abajo
+// hacia arriba para que los números de fila no cambien por el camino.
+function pasosInsertar(c) {
+  const grupos = [];
+  let antes = null; // fila de la hoja que va justo después del grupo
+  for (const m of ordenarDia(c).reverse()) {
+    if (m.enHoja) { antes = m.fila; continue; }
+    if (!m.incluir) continue;
+    const g = grupos[grupos.length - 1];
+    if (g && g.antes === antes) g.lista.unshift(m); else grupos.push({ antes, lista: [m] });
+  }
+  const [ol, paso] = listaDePasos();
+  const ini = letraColumna(columnaInicial(c, ["FECHA", "CONCEPTO", "DEBE", "HABER"]));
+  let insertar = 0;
+  for (const g of grupos) {
+    const n = g.lista.length;
+    const fila = g.antes ?? c.ultima_fila + 1;
+    const poner = g.antes ? n : Math.max(0, n - c.libres + 1);
+    insertar += poner;
+    const b = el("button", "copiar-filas", `Copiar ${n === 1 ? "la fila" : `las ${n} filas`}`);
+    b.addEventListener("click", async () => {
+      await copiar(filasParaPegar(c, g.lista));
+      avisar(`Copiado: pega en ${ini}${fila}.`);
+    });
+    paso(`${poner ? `Inserta ${cuantasFilas(poner)} encima de la fila ${g.antes ?? c.linea} y pega` : "Pega"} en ${ini}${fila}.`, b);
+  }
+  if (grupos.length > 1) ol.firstChild.prepend("Ve en este orden, de abajo hacia arriba. ");
+  if (insertar) paso(`Arrastra la fórmula del SALDO desde la fila ${c.bloque.inicio - 1} hasta la ${c.linea + insertar}.`);
+  pasosFinales(c, paso, insertar);
+  return [ol, avisoFilas(`la fila ${c.ultima_fila} siga siendo la última antes de la línea roja`)];
+}
+
+function pasosFinales(c, paso, insertar) {
   const lineaFinal = c.linea + insertar;
-  if (insertar) paso(`Arrastra la fórmula del SALDO desde la fila ${c.ultima_fila} hasta la ${lineaFinal}.`);
   paso(`Comprueba el SALDO de la fila ${lineaFinal}: tiene que decir ${formatoMonto.format(redondear(c.saldo_banco - (diferenciaActual(c) || 0)))}.`);
-  const pend = lista.filter((m) => m.pendiente);
+  const pend = elegidos(c).filter((m) => m.pendiente);
   if (pend.length) {
     paso(`Debajo de la línea roja, quita lo que ya pasó${insertar ? " (filas ya contadas con las insertadas)" : ""}: `
       + pend.map((m) => `fila ${m.pendiente.fila + insertar}${m.pendiente.concepto ? ` (${m.pendiente.concepto})` : ""}`).join(", ") + ".");
   }
-  caja.append(ol, el("p", "sub",
-    `Si alguien editó la hoja después de que la descargaste, los números de fila pueden haber cambiado: antes de pegar, mira que la fila ${primera} esté vacía.`));
-  return caja;
 }
 
 // Cuenta que no se encontró por su número: se elige la hoja una sola vez.

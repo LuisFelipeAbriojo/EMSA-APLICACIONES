@@ -377,3 +377,7 @@ button.secundario { background: transparent; color: var(--tinta); border-color: 
 .copiar-filas { padding: 5px 14px; font-size: 13.5px; margin-left: 6px; }
 :root[data-tema="oscuro"] .copiar-filas { color: #10141b; }
 .cuenta select { font: inherit; font-size: 14px; padding: 7px 9px; color: var(--tinta); background: var(--campo); border: 1px solid var(--linea); border-radius: 6px; }
+.tabla-banco tr.en-hoja .texto-glosa, .tabla-banco tr.en-hoja td { color: var(--suave); }
+.tabla-banco tr.en-hoja td.accion { white-space: nowrap; }
+.modos { margin: 12px 0 2px; }
+.pasos ul { margin: 6px 0; padding-left: 18px; }

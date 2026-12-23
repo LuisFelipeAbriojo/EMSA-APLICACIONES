@@ -67,6 +67,9 @@ class FilaHoja:
     debe: float
     haber: float
     saldo: float | None
+    operacion: str = ""
+    otras: dict[int, str] = field(default_factory=dict)  # demás columnas con datos
+    pintada: bool = False
 
     entra = MovBanco.entra
     monto = MovBanco.monto
@@ -88,6 +91,12 @@ def _fecha(valor) -> date | None:
         return date(int(m[3]), int(m[2]), int(m[1])) if m else None
     except ValueError:
         return None
+
+
+def _celda_texto(valor) -> str:
+    if isinstance(valor, float) and valor.is_integer():
+        return str(int(valor))
+    return "" if valor is None else str(valor).strip()
 
 
 def _importe(texto) -> float | None:
@@ -300,8 +309,14 @@ def leer_hoja_banco(libro: Libro, hoja: str) -> dict | None:
         debe, haber = _numero(valor("DEBE")), _numero(valor("HABER"))
         concepto = " ".join(str(valor("CONCEPTO") or "").split())
         if debe or haber or concepto or valor("FECHA") not in (None, ""):
-            filas.append(FilaHoja(n, _fecha(valor("FECHA")), concepto, debe, haber,
-                                  saldo_fila.get(n)))
+            conocidas = {*columnas.values(), col_op}
+            filas.append(FilaHoja(
+                n, _fecha(valor("FECHA")), concepto, debe, haber, saldo_fila.get(n),
+                _celda_texto(celdas.get(col_op, (None,))[0]),
+                {c: _celda_texto(v) for c, (v, _) in celdas.items()
+                 if c not in conocidas and v not in (None, "")},
+                any(color not in (None, "FFFFFFFF") for c, (_, color) in celdas.items()
+                    if columnas["FECHA"] <= c <= columnas["HABER"])))
     if columnas is None:
         return None
     lineas = libro.lineas_rojas(hoja)
@@ -350,6 +365,26 @@ def _resolver_dudosos(movs, dudosos: list[int], falta: float) -> tuple[set[int],
     # Dos movimientos idénticos son intercambiables: no cuentan como otra opción.
     exactas = {o[2] for o in opciones if o[0] <= CENTAVOS}
     return set(mejor[3]), len(exactas) == 1
+
+
+def _bloque_del_dia(arriba: list[FilaHoja], nuevos: list[MovBanco], ultima: int) -> dict | None:
+    """BCP: cada día va completo, primero los abonos y luego los cargos, de
+    mayor a menor, sin importar qué ya estaba. Devuelve las filas de la hoja que
+    hay que volver a pegar junto con lo nuevo, desde el primer día con novedades.
+    None si en medio hay algo que no es un movimiento y se perdería."""
+    if not nuevos:
+        return None
+    dia = min(m.fecha for m in nuevos)
+    inicio = max((f.fila for f in arriba if f.fecha and f.fecha < dia), default=None)
+    if inicio is None:
+        return None
+    filas = [f for f in arriba if f.fila > inicio]
+    if any(f.fecha is None or not f.monto for f in filas):
+        return None
+    return {"inicio": inicio + 1, "ultima": max(ultima, inicio), "filas": [
+        {"fila": f.fila, "fecha": f.fecha.strftime("%d/%m/%Y"), "glosa": f.concepto,
+         "debe": f.debe, "haber": f.haber, "operacion": f.operacion, "otras": f.otras,
+         "pintada": f.pintada} for f in filas]}
 
 
 def comparar(cuenta: Cuenta, hoja: dict) -> dict:
@@ -421,6 +456,9 @@ def comparar(cuenta: Cuenta, hoja: dict) -> dict:
         "movs": salida, "sin_banco": sin_banco,
         "saldo_banco": cuenta.saldo, "saldo_hoja": saldo_hoja, "diferencia": diferencia,
         "posterior": max(f.fecha for f in posteriores).strftime("%d/%m/%Y") if antiguo else None,
+        "bloque": (_bloque_del_dia(
+                       arriba, [movs[i] for i in {*nuevos, *dudosos}], ultima)
+                   if cuenta.banco == "BCP" and not antiguo else None),
         "linea": linea, "ultima_fila": ultima, "libres": linea - ultima,
         "columnas": hoja["columnas"], "col_op": hoja["col_op"],
     }
@@ -428,7 +466,18 @@ def comparar(cuenta: Cuenta, hoja: dict) -> dict:
 
 # ---------------------------------------------------------- glosas sugeridas
 RE_TRANSFERENCIA = re.compile(r"TRANSF|TRAN\.|^TIN\d|^DE |^A \d|INTERBANC")
+RE_LOTE = re.compile(r"\bLOTE\b")
+RE_TLC = re.compile(r"\bTLC\s*\d+")
 RE_NUM_CCE = re.compile(r"CCE\s+(\d+)")
+
+
+def _glosa_pendiente(concepto: str, glosa: str) -> str:
+    """La glosa que ya tenía el pendiente. En los lotes del BCP va junto a la
+    del banco, que trae el número: "LOTE" + "PROV TLC 6884"."""
+    if (RE_LOTE.search(_norm(concepto)) and RE_TLC.search(_norm(glosa))
+            and not RE_TLC.search(_norm(concepto))):
+        return f"{concepto} {glosa}"
+    return concepto
 
 
 def sugerir_glosas(resultados: list[dict]) -> None:
@@ -455,7 +504,7 @@ def sugerir_glosas(resultados: list[dict]) -> None:
         if m["estado"] != "nuevo":
             continue
         if m.get("pendiente") and m["pendiente"]["concepto"]:
-            m["sugerida"], m["por"] = m["pendiente"]["concepto"], "pendiente"
+            m["sugerida"], m["por"] = _glosa_pendiente(m["pendiente"]["concepto"], m["glosa"]), "pendiente"
             continue
         res = parejas(r, m)
         if len(res) != 1 or len(parejas(*res[0])) != 1:
