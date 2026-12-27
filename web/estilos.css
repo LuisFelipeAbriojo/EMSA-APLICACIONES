@@ -381,3 +381,13 @@ button.secundario { background: transparent; color: var(--tinta); border-color: 
 .tabla-banco tr.en-hoja td.accion { white-space: nowrap; }
 .modos { margin: 12px 0 2px; }
 .pasos ul { margin: 6px 0; padding-left: 18px; }
+
+/* --------------------------------------- descargar las hojas de Google */
+.descargas { margin: 0 0 14px; }
+.descargas .enlaces { margin: 6px 0 4px; }
+.descargas .enlaces summary { font-size: 13.5px; }
+.fila-enlace { display: flex; align-items: center; gap: 10px; margin: 7px 0; }
+.fila-enlace label { flex: 1; display: flex; align-items: center; gap: 10px; font-size: 13.5px; min-width: 0; }
+.fila-enlace strong { width: 92px; flex: none; }
+.fila-enlace input { flex: 1; min-width: 0; font: inherit; font-size: 13px; color: var(--tinta); background: var(--campo); border: 1px solid var(--linea); border-radius: 6px; padding: 6px 9px; }
+.fila-enlace input.mal { border-color: var(--rojo); }

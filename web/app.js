@@ -10,7 +10,7 @@ const $ = (id) => document.getElementById(id);
 
 // Si el navegador mezcló una página vieja (en caché) con este script, falta
 // lo nuevo: se recarga una vez con otra URL para traer la página al día.
-if (!$("vista-registro") || !$("clasificador") || !$("vista-bancos")) {
+if (!$("vista-registro") || !$("clasificador") || !$("descargas")) {
   const url = new URL(location.href);
   if (!url.searchParams.has("recarga")) {
     url.searchParams.set("recarga", Date.now());
@@ -55,6 +55,7 @@ async function iniciar() {
   $("reg-procesar").disabled = false;
   $("reg-procesar").textContent = "Agregar al registro";
   prepararBancos();
+  mostrarDescargas();
   mostrarRegistroMes();
   estado("Listo. Elige el Excel, la empresa y el mes.");
 }

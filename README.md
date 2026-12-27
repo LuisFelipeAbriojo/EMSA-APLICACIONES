@@ -98,6 +98,13 @@ Y a los haberes y CTS: `PLANILLA / HABER TLC 1234`.
 No escribe en ningún archivo. El ITF de un abono del BBVA va en su misma fila
 y el de un cargo, en una fila aparte.
 
+### Descargar las hojas
+
+**Descargar las hojas de Google** baja todos los Excel con un clic. La primera
+vez se pega el enlace de cada hoja; los enlaces se guardan solo en ese
+navegador, nunca en este repositorio. Se usa la sesión de Google ya abierta: la
+app no pide la clave ni recibe acceso a las hojas.
+
 ## Apariencia
 
 El botón **Apariencia** cambia el estilo (panel lateral, banca digital o

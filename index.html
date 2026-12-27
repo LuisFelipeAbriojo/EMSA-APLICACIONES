@@ -106,6 +106,7 @@
    </div>
 
    <div id="vista-bancos" class="vista" hidden>
+    <details id="descargas" class="panel-hoja descargas"></details>
     <section class="panel">
       <label class="zona-archivo" id="ban-zona">
         <input type="file" id="ban-archivos" accept=".xls,.xlsx" multiple disabled aria-label="Archivos del banco y Excel de las empresas">
@@ -126,6 +127,7 @@
   <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
   <script>document.write('<script src="web/app.js?v=' + VERSION + '"><\/script>'
     + '<script src="web/clasificar.js?v=' + VERSION + '"><\/script>'
-    + '<script src="web/bancos.js?v=' + VERSION + '"><\/script>');</script>
+    + '<script src="web/bancos.js?v=' + VERSION + '"><\/script>'
+    + '<script src="web/descargas.js?v=' + VERSION + '"><\/script>');</script>
 </body>
 </html>
