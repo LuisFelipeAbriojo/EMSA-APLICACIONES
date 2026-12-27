@@ -391,3 +391,19 @@ button.secundario { background: transparent; color: var(--tinta); border-color: 
 .fila-enlace strong { width: 92px; flex: none; }
 .fila-enlace input { flex: 1; min-width: 0; font: inherit; font-size: 13px; color: var(--tinta); background: var(--campo); border: 1px solid var(--linea); border-radius: 6px; padding: 6px 9px; }
 .fila-enlace input.mal { border-color: var(--rojo); }
+
+/* ----------------------------------------- saldos y pagos observados */
+.saldos { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 12px 0 4px; }
+.saldos > div { display: flex; flex-direction: column; gap: 1px; }
+.saldos span { font-size: 12px; color: var(--suave); }
+.saldos strong { font-size: 16px; font-variant-numeric: tabular-nums; }
+.saldos .final strong { color: var(--verde); }
+.saldos .final.mal strong { color: var(--rojo); }
+.saldos .observado strong { color: var(--ambar); }
+.nota-saldo { font-size: 13px; color: var(--ambar); margin: 6px 0; }
+.observados { margin: 10px 0; padding: 4px 14px 8px; background: var(--ambar-fondo); border-radius: var(--radio); font-size: 13px; }
+.observados h3 { font-size: 13.5px; margin: 8px 0 2px; color: var(--ambar); }
+.observados p { margin: 6px 0; }
+.observados input { font: inherit; font-size: 12.5px; color: var(--tinta); background: var(--campo); border: 1px solid var(--linea); border-radius: 6px; padding: 2px 6px; }
+.tabla-banco td.obs { background: var(--ambar-fondo); }
+.tabla-banco td.obs.sel { background: var(--chip); }

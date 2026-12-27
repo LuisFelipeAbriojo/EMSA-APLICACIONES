@@ -224,5 +224,64 @@ class Comparacion(unittest.TestCase):
         self.assertEqual([c["diferencia"] for c in r], [0.0, 0.0])
 
 
+class Observados(unittest.TestCase):
+    """Pagos O/B: suman en el contable del BBVA, pero no están disponibles."""
+    OB = "201TRANSPORTES SAC O/B"
+
+    def correr(self, filas, movs, saldo, disponible, hoy=dia(26)):
+        bbva, total = [["CTA 0011-0111-99-0000002222"], [], CAB], 100.0
+        for f, c, debe, haber in filas:
+            total = round(total + debe - haber, 2)
+            bbva.append(["", f, c, debe or None, haber or None, total])
+        bbva += [["", None, None, None, None, total]] * 2
+        c = b.Cuenta("BBVA", CTA_BBVA, "ONE SAC", "USD", saldo,
+                     [b.MovBanco(*m) for m in movs], ["x"], disponible, hoy)
+        r, = actualizar([c], {"BBVA$": (bbva, len(bbva))})
+        return r
+
+    def test_dia_habil(self):
+        self.assertEqual(b.siguiente_habil(dia(24)), dia(28))  # feriado y fin de semana
+
+    def test_en_la_hoja_con_la_fecha_en_que_se_libera(self):
+        # La fila del O/B (28/12) no es "posterior": está en el archivo.
+        r = self.correr([(dia(23), "A", 10.0, 0.0), (dia(28), self.OB, 1923.47, 1923.47)],
+                        [(dia(23), "A", 10.0, 0.0, "1"), (dia(24), self.OB, 1923.47, 0.05, "2"),
+                         (dia(26), "N", 5.0, 0.0, "3")], 2038.42, 114.95)
+        self.assertIsNone(r["posterior"])
+        self.assertEqual([m["estado"] for m in r["movs"]], ["ya", "ya", "nuevo", "nuevo"])
+        # El ITF va en la fila siguiente aunque el depósito siga observado.
+        self.assertEqual((r["movs"][2]["glosa"], r["movs"][2]["haber"]), ("ITF", 0.05))
+        ob = r["movs"][1]
+        self.assertEqual((ob["observado"], ob["neutra"], ob["libre"]), (True, True, "28/12/2026"))
+        self.assertEqual((r["diferencia"], r["ajuste"]), (0.0, 1923.47))
+
+    def test_nuevo_y_liberado(self):
+        movs = [(dia(23), "A", 10.0, 0.0, "1"), (dia(24), self.OB, 1000.0, 0.05, "2")]
+        r = self.correr([(dia(23), "A", 10.0, 0.0)], movs, 1109.95, 110.0)
+        self.assertEqual((r["movs"][1]["estado"], r["movs"][1]["observado"], r["diferencia"]), ("nuevo", True, 0.0))
+        self.assertEqual((r["movs"][1]["haber"], r["movs"][2]["haber"]), (0.0, 0.05))
+        # El banco ya no retiene nada: en la hoja hay que volver a sumarlo.
+        r = self.correr([(dia(23), "A", 10.0, 0.0), (dia(24), self.OB, 1000.0, 1000.0)], movs,
+                        1109.95, 1109.95, dia(28))
+        self.assertEqual((r["movs"][1]["observado"], r["movs"][1]["neutra"], r["diferencia"]), (False, True, 0.0))
+
+    def test_itf_ya_anotado_en_su_fila_o_en_la_del_deposito(self):
+        movs = [(dia(24), self.OB, 1000.0, 0.05, "2")]
+        for filas in ([(dia(24), self.OB, 1000.0, 1000.0), (dia(24), "ITF", 0.0, 0.05)],
+                      [(dia(24), self.OB, 1000.0, 0.05)]):
+            r = self.correr(filas, movs, 1099.95, 99.95)
+            self.assertEqual(([m["estado"] for m in r["movs"]], r["diferencia"]), (["ya", "ya"], 0.0))
+
+    def test_observado_que_ya_no_sale_en_el_archivo(self):
+        r = self.correr([(dia(20), self.OB, 1000.0, 1000.0), (dia(23), "A", 10.0, 0.0)],
+                        [(dia(23), "A", 10.0, 0.0, "1"), (dia(26), "N", 5.0, 0.0, "2")], 1115.0, 1115.0)
+        self.assertEqual(([f["fila"] for f in r["observados_viejos"]], r["diferencia"]), ([4], 0.0))
+
+    def test_lo_nuevo_antes_de_lo_ultimo_de_la_hoja(self):
+        r = self.correr([(dia(23), "A", 10.0, 0.0), (dia(27), "MANUAL", 0.0, 3.0)],
+                        [(dia(23), "A", 10.0, 0.0, "1"), (dia(26), "N", 5.0, 0.0, "2")], 115.0, 115.0)
+        self.assertEqual((r["posterior"], r["fila_posterior"], r["diferencia"]), ("27/12/2026", 5, 0.0))
+
+
 if __name__ == "__main__":
     unittest.main()

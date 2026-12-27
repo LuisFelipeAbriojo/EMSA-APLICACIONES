@@ -162,18 +162,30 @@ const paraPegar = (c) => ordenarDia(c).filter((m) => m.incluir && (c.modo === "d
 const letraColumna = (i) => (i >= 26 ? String.fromCharCode(64 + Math.floor(i / 26)) : "") + String.fromCharCode(65 + (i % 26));
 const redondear = (n) => Math.round(n * 100) / 100;
 const elegidos = (c) => c.movs.filter((m) => m.incluir);
-const diferenciaActual = (c) => (c.saldo_banco == null || c.saldo_hoja == null || c.posterior ? null
-  : redondear(c.saldo_banco - c.saldo_hoja - elegidos(c).reduce((s, m) => s + m.debe - m.haber, 0)));
+const neto = (m) => m.debe - m.haber;
+const suma = (lista) => lista.reduce((s, x) => s + x, 0);
+// Contra el saldo contable: los observados cuentan, aunque en la hoja no sumen.
+const diferenciaActual = (c) => (c.saldo_banco == null || c.saldo_hoja == null || (c.posterior && !elegidos(c).length) ? null
+  : redondear(c.saldo_banco - c.saldo_hoja - c.ajuste - suma(elegidos(c).map(neto))));
+// Pagos O/B que ya están en la hoja y hay que cambiar: liberar o neutralizar.
+const porCambiar = (c) => c.movs.filter((m) => m.estado === "ya" && m.libre && m.observado !== m.neutra);
+// Lo que mostrará la hoja al terminar todos los pasos.
+const saldoFinal = (c) => redondear(c.saldo_hoja
+  + suma(elegidos(c).filter((m) => !m.observado).map(neto))
+  + suma(porCambiar(c).map((m) => (m.observado ? -neto(m) : neto(m)))));
+const observadosDe = (c) => c.movs.filter((m) => m.libre && m.observado && (m.incluir || m.estado === "ya"));
+const totalObservado = (c) => redondear(suma(observadosDe(c).map(neto)) + suma(c.observados_viejos.map((f) => f.debe)));
 const cuadra = (c) => { const d = diferenciaActual(c); return d != null && Math.abs(d) <= 0.05; };
 
 function situacion(c) {
   if (c.estado === "sin_hoja") return ["sin", "Sin hoja"];
   if (c.estado === "sin_linea") return ["mal", "Sin línea roja"];
   const n = elegidos(c).length;
-  if (c.posterior) return n ? ["mal", "Faltan movimientos antiguos"] : ["bien", "Ya estaba todo"];
+  if (c.posterior && !n) return ["bien", "Ya estaba todo"];
   const d = diferenciaActual(c);
   if (d == null) return ["mal", "Sin saldo para comparar"];
   if (!cuadra(c)) return ["mal", `No cuadra por ${formatoMonto.format(d)}`];
+  if (!n && porCambiar(c).length) return ["sin", "Observados por actualizar"];
   return ["bien", n ? "Cuadra con el banco" : "Al día"];
 }
 
@@ -196,7 +208,8 @@ function mostrarBancos(cuentas) {
   };
   const caja = $("ban-cuentas");
   caja.innerHTML = "";
-  const alDia = cuentas.filter((c) => situacion(c)[0] === "bien" && !elegidos(c).length);
+  const alDia = cuentas.filter((c) => situacion(c)[0] === "bien" && !elegidos(c).length
+    && !c.movs.some((m) => m.libre && m.observado));
   for (const c of cuentas) if (!alDia.includes(c)) caja.appendChild(tarjetaCuenta(c, pintarResumen));
   if (alDia.length) {
     const det = el("details", "panel-hoja");
@@ -251,7 +264,9 @@ function tarjetaCuenta(c, alCambiar) {
   }
 
   const pasos = el("div");
+  const saldos = el("div");
   const refrescar = () => {
+    saldos.replaceChildren(cuadroSaldos(c, refrescar));
     const [clase, texto] = situacion(c);
     chip.className = `situacion ${clase}`;
     chip.textContent = texto;
@@ -261,6 +276,7 @@ function tarjetaCuenta(c, alCambiar) {
     pasos.appendChild(pasosCuenta(c));
     alCambiar();
   };
+  cuerpo.appendChild(saldos);
   if (c.movs.some(esDeLaTabla)) {
     cuerpo.appendChild(el("p", "sub ayuda-tabla",
       "Selecciona con el mouse como en Excel y copia con Ctrl+C. Doble clic en una glosa para cambiarla."));
@@ -268,7 +284,7 @@ function tarjetaCuenta(c, alCambiar) {
   const zonaTabla = el("div");
   const pintarTabla = () => zonaTabla.replaceChildren(tablaCuenta(c, refrescar));
   if (c.bloque) cuerpo.appendChild(elegirModo(c, () => { pintarTabla(); refrescar(); }));
-  else if (c.banco === "BCP" && !c.posterior && elegidos(c).length) {
+  else if (c.banco === "BCP" && c.bloque === null && !c.posterior && elegidos(c).length) {
     cuerpo.appendChild(el("p", "aviso", "En medio de este día hay una fila que no es un movimiento, así que no armé "
       + "el día completo para no borrarla. Abajo está solo lo nuevo, para pegar al final."));
   }
@@ -291,6 +307,72 @@ function tarjetaCuenta(c, alCambiar) {
   }
   refrescar();
   return art;
+}
+
+// Saldos del banco y el que debe quedar en la hoja, siempre a la vista.
+function cuadroSaldos(c, alCambiar) {
+  const caja = el("div");
+  const fila = el("div", "saldos");
+  const dato = (nombre, valor, clase = "") => {
+    const d = el("div", clase);
+    d.append(el("span", "", nombre), el("strong", "", valor == null ? "—" : formatoMonto.format(valor)));
+    fila.appendChild(d);
+  };
+  const observado = totalObservado(c);
+  dato(c.banco === "BBVA" ? "Saldo contable del banco" : "Saldo del banco", c.saldo_banco);
+  if (observado) dato("Observado (O/B), no disponible", -observado, "observado");
+  if (c.disponible != null) dato("Disponible según el banco", c.disponible);
+  dato("La hoja tiene ahora", c.saldo_hoja);
+  if (c.saldo_hoja != null) dato("La hoja quedará en", saldoFinal(c), cuadra(c) ? "final" : "final mal");
+  caja.appendChild(fila);
+  if (c.disponible != null && c.saldo_banco != null) {
+    const otro = redondear(c.saldo_banco - c.disponible - observado);
+    if (otro > 1) {
+      caja.appendChild(el("p", "nota-saldo", `El banco retiene ${formatoMonto.format(otro)} más que los O/B de este archivo. `
+        + "Tenlo en cuenta antes de hacer un BCR."));
+    }
+  }
+
+  const obs = c.movs.filter((m) => m.libre && (m.observado || m.neutra || m.estado === "nuevo" || m.dudoso));
+  if (obs.length || c.observados_viejos.length) {
+    const panel = el("div", "observados");
+    panel.appendChild(el("h3", "", "Pagos observados (O/B)"));
+    for (const m of obs) {
+      const linea = el("div", "linea-alerta");
+      const que = m.observado
+        ? `no disponible hasta el ${m.libre}${m.nota ? `. ${m.nota}` : ""}`
+        : "ya disponible";
+      const texto = el("p", "", `${m.fecha} · ${m.texto} · ${formatoMonto.format(m.debe)}${m.estado === "ya" && m.fila ? ` · fila ${m.fila}` : ""}: ${que}`);
+      const acciones = el("span", "acciones-pie");
+      if (m.observado) {
+        const cuando = el("input");
+        cuando.type = "date";
+        cuando.value = m.libre.split("/").reverse().join("-");
+        cuando.setAttribute("aria-label", "Fecha en que estará disponible");
+        cuando.addEventListener("change", () => {
+          if (!cuando.value) return;
+          recordarMov(c, m, { libre: cuando.value.split("-").reverse().join("/") });
+          alCambiar();
+        });
+        acciones.appendChild(cuando);
+      }
+      const b = el("button", "mini", m.observado ? "Ya está disponible" : "Sigue observado");
+      b.addEventListener("click", () => {
+        recordarMov(c, m, { observado: !m.observado, nota: "" });
+        caja.closest(".cuenta").querySelector(".tabla-banco")?.dispatchEvent(new Event("repintar"));
+        alCambiar();
+      });
+      acciones.appendChild(b);
+      linea.append(texto, acciones);
+      panel.appendChild(linea);
+    }
+    for (const f of c.observados_viejos) {
+      panel.appendChild(el("p", "", `Fila ${f.fila} · ${f.fecha} · ${f.concepto} · ${formatoMonto.format(f.debe)}: sigue anotado como `
+        + `observado, pero ya no sale en este archivo. Si se liberó, borra su HABER para que sume.`));
+    }
+    caja.appendChild(panel);
+  }
+  return caja;
 }
 
 function elegirModo(c, alCambiar) {
@@ -394,6 +476,8 @@ function tablaCuenta(c, alCambiar) {
     // Entre HABER y el N° de operación está el SALDO: juntos lo pisarían.
     const sinOperacion = columnas.length > 1 && columnas.includes("OPERACION") && !operacionEnMedio(c);
     if (sinOperacion) columnas = columnas.filter((x) => x !== "OPERACION");
+    // Desde la fecha hasta HABER, va también cuándo se liberan los observados.
+    if (columnas.length === 4 && columnasBase(c, lista)[0] === "CHEQUE") columnas = ["CHEQUE", ...columnas];
     e.clipboardData.setData("text/plain", filasParaPegar(c, lista, columnas));
     const desdeInicio = lista[0] === pegables[0] && !c.posterior && c.modo !== "nuevo";
     const avisos = [`Copiado: ${lista.length} ${lista.length === 1 ? "fila" : "filas"}`
@@ -466,6 +550,9 @@ function tablaCuenta(c, alCambiar) {
 
   const pintarFilas = () => movs.forEach((m, f) => {
     const tr = cuerpo.rows[f];
+    const haber = haberHoja(m);
+    tr.cells[4].textContent = haber ? formatoMonto.format(haber) : "";
+    for (const k of [3, 4]) tr.cells[k].classList.toggle("obs", !!m.observado);
     tr.classList.toggle("fuera", !m.incluir);
     const boton = tr.querySelector(".apagar");
     if (boton) boton.textContent = m.incluir ? "Quitar" : "Incluir";
@@ -512,6 +599,7 @@ function tablaCuenta(c, alCambiar) {
       el("td", "num", m.haber ? formatoMonto.format(m.haber) : ""), el("td", "", m.operacion), accion);
   });
   pintarFilas();
+  tabla.addEventListener("repintar", pintarFilas);
   marco.appendChild(tabla);
   return marco;
 }
@@ -519,18 +607,25 @@ function tablaCuenta(c, alCambiar) {
 // Un texto que empieza con estos signos se pegaría como fórmula.
 const celdaSegura = (t) => { const x = String(t).replace(/\s+/g, " ").trim(); return /^[=+@-]/.test(x) ? `'${x}` : x; };
 
+// Un observado lleva en HABER lo mismo que en DEBE, para que no sume.
+const haberHoja = (m) => (m.observado ? m.debe : m.haber);
+// Columnas que se pegan. La de cheques lleva la fecha en que se libera un O/B.
+const columnasBase = (c, lista) => [
+  ...(c.col_ch != null && lista.some((m) => m.observado && !m.enHoja) ? ["CHEQUE"] : []),
+  "FECHA", "CONCEPTO", "DEBE", "HABER", ...(operacionEnMedio(c) ? ["OPERACION"] : [])];
 const operacionEnMedio = (c) => c.col_op != null
   && c.col_op < Math.max(c.columnas.HABER, c.columnas.DEBE);
-const columnaHoja = (c, nombre) => (nombre === "OPERACION" ? c.col_op : c.columnas[nombre]);
+const columnaHoja = (c, nombre) => ({ OPERACION: c.col_op, CHEQUE: c.col_ch }[nombre] ?? c.columnas[nombre]);
 const columnaInicial = (c, columnas) => Math.min(...columnas.map((x) => columnaHoja(c, x) ?? Infinity));
 
 // Filas separadas por tabulaciones, con las columnas en el orden de la hoja
 // (y vacías las que la hoja tenga en medio).
 function filasParaPegar(c, lista = paraPegar(c), pedidas = null) {
-  const columnas = pedidas || ["FECHA", "CONCEPTO", "DEBE", "HABER", ...(operacionEnMedio(c) ? ["OPERACION"] : [])];
+  const columnas = pedidas || columnasBase(c, lista);
   const valor = {
     FECHA: (m) => m.fecha, CONCEPTO: (m) => celdaSegura(m.texto), OPERACION: (m) => m.operacion,
-    DEBE: (m) => (m.debe ? m.debe.toFixed(2) : ""), HABER: (m) => (m.haber ? m.haber.toFixed(2) : ""),
+    DEBE: (m) => (m.debe ? m.debe.toFixed(2) : ""), HABER: (m) => (haberHoja(m) ? haberHoja(m).toFixed(2) : ""),
+    CHEQUE: (m) => (m.observado ? m.libre : ""),
   };
   if (columnas.length === 1) return lista.map(valor[columnas[0]]).join("\n");
   const lugares = columnas.map((x) => columnaHoja(c, x));
@@ -547,22 +642,30 @@ function filasParaPegar(c, lista = paraPegar(c), pedidas = null) {
 function pasosCuenta(c) {
   const caja = el("div", "pasos");
   const lista = elegidos(c);
-  if (!cuadra(c) && !c.posterior && diferenciaActual(c) != null) {
-    caja.appendChild(el("p", "aviso", `El banco dice ${formatoMonto.format(c.saldo_banco)} y la hoja quedaría en `
-      + `${formatoMonto.format(redondear(c.saldo_banco - diferenciaActual(c)))}. Puede que falten días entre la hoja y el archivo, que la hoja `
-      + "descargada no sea la última, o que haya un movimiento de más o de menos. Revísalo antes de pegar."));
+  if (!cuadra(c) && diferenciaActual(c) != null) {
+    const falta = diferenciaActual(c);
+    caja.appendChild(el("p", "aviso", `${falta > 0 ? "Faltan" : "Sobran"} ${formatoMonto.format(Math.abs(falta))} para llegar al saldo del banco. `
+      + (!c.empalma && c.movs.length
+        ? "Ningún movimiento del archivo está en la hoja, así que puede haber otros antes que no llegaron: descarga también la segunda página"
+          + " o el histórico."
+        : "Puede que la hoja descargada no sea la última, o que haya un movimiento de más, de menos o con otro monto.")
+      + " Revísalo antes de pegar."));
   }
-  if (!lista.length) return caja;
-  if (c.posterior) {
-    caja.appendChild(el("p", "aviso", `La hoja ya tiene movimientos hasta el ${c.posterior}, después de los de este archivo. `
-      + "Estos irían en medio: revísalos y colócalos a mano."));
+  if (!lista.length) {
+    if (porCambiar(c).length) {
+      const [ol, paso] = listaDePasos();
+      pasosObservados(c, paso, 0);
+      pasosFinales(c, paso, 0);
+      caja.appendChild(ol);
+    }
     return caja;
   }
+  if (c.posterior) { caja.append(...pasosEnMedio(c)); return caja; }
   if (c.modo === "nuevo") { caja.append(...pasosInsertar(c)); return caja; }
   if (c.bloque) { caja.append(...pasosDia(c)); return caja; }
   // Se deja al menos una fila vacía encima de la línea roja.
   const insertar = Math.max(0, lista.length - c.libres + 1);
-  const ini = columnaInicial(c, ["FECHA", "CONCEPTO", "DEBE", "HABER"]);
+  const ini = columnaInicial(c, columnasBase(c, lista));
   const primera = c.ultima_fila + 1;
   const [ol, paso] = listaDePasos();
   if (insertar) {
@@ -579,6 +682,8 @@ function pasosCuenta(c) {
   paso(`Pega en la celda ${letraColumna(ini)}${primera} de la hoja ${c.hoja}.`, copiarFilas);
   pasoOperacion(c, paso, lista, primera);
   if (insertar) paso(`Arrastra la fórmula del SALDO desde la fila ${c.ultima_fila} hasta la ${c.linea + insertar}.`);
+  if (lista.some((m) => m.observado)) paso("Los O/B van con el mismo monto en DEBE y HABER para que no sumen. Píntalos como siempre para ubicarlos.");
+  pasosObservados(c, paso, 0);
   pasosFinales(c, paso, insertar);
   caja.append(ol, avisoFilas(`la fila ${primera} esté vacía`));
   return caja;
@@ -678,9 +783,41 @@ function pasosInsertar(c) {
   return [ol, avisoFilas(`la fila ${c.ultima_fila} siga siendo la última antes de la línea roja`)];
 }
 
+// El archivo es de antes de lo último de la hoja: lo nuevo va encima de eso.
+function pasosEnMedio(c) {
+  const lista = elegidos(c);
+  const n = lista.length;
+  const [ol, paso] = listaDePasos();
+  const celda = `${letraColumna(columnaInicial(c, columnasBase(c, lista)))}${c.fila_posterior}`;
+  paso(`La hoja ya tiene movimientos hasta el ${c.posterior}, que no están en este archivo. Inserta ${cuantasFilas(n)} encima de la fila ${c.fila_posterior}, donde empiezan.`);
+  const b = el("button", "copiar-filas", `Copiar ${n === 1 ? "la fila" : `las ${n} filas`}`);
+  b.addEventListener("click", async () => {
+    await copiar(filasParaPegar(c, lista));
+    avisar(`Copiado: pega en ${celda}.`);
+  });
+  paso(`Pega en la celda ${celda} de la hoja ${c.hoja}.`, b);
+  pasoOperacion(c, paso, lista, c.fila_posterior);
+  paso(`Arrastra la fórmula del SALDO desde la fila ${c.fila_posterior - 1} hasta la ${c.linea + n}.`);
+  pasosObservados(c, paso, n, c.fila_posterior);
+  pasosFinales(c, paso, n);
+  return [ol, avisoFilas(`la fila ${c.fila_posterior} siga siendo la primera después de ese día`)];
+}
+
+// O/B que ya estaban en la hoja y cambiaron de situación. `desde`: a partir de
+// qué fila hay que contar las insertadas.
+function pasosObservados(c, paso, insertar, desde = Infinity) {
+  const col = letraColumna(c.columnas.HABER);
+  for (const m of porCambiar(c)) {
+    const celda = `${col}${m.fila + (m.fila >= desde ? insertar : 0)}`;
+    paso(m.observado
+      ? `Observado: ${m.texto}. En ${celda} pon ${m.debe.toFixed(2)} para que no sume${c.col_ch != null ? `, y en ${letraColumna(c.col_ch)}${celda.slice(col.length)} la fecha ${m.libre}` : ""}.`
+      : `Ya está disponible: ${m.texto}. Borra el monto de ${celda} para que sume.`);
+  }
+}
+
 function pasosFinales(c, paso, insertar) {
   const lineaFinal = c.linea + insertar;
-  paso(`Comprueba el SALDO de la fila ${lineaFinal}: tiene que decir ${formatoMonto.format(redondear(c.saldo_banco - (diferenciaActual(c) || 0)))}.`);
+  paso(`Comprueba el SALDO de la fila ${lineaFinal}: tiene que decir ${formatoMonto.format(saldoFinal(c))}.`);
   const pend = elegidos(c).filter((m) => m.pendiente);
   if (pend.length) {
     paso(`Debajo de la línea roja, quita lo que ya pasó${insertar ? " (filas ya contadas con las insertadas)" : ""}: `
