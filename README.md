@@ -95,7 +95,9 @@ va lo nuevo al final, por número de movimiento.
 **Pagos observados (O/B) del BBVA:** cuentan en el saldo contable pero no están
 disponibles. Mientras tanto van con el mismo monto en DEBE y HABER, y la fecha en
 que se liberan en la columna de cheques. El ITF va siempre en la fila siguiente.
-Al liberarse, la app pide borrar ese HABER. La fecha sale del archivo o, si no
+Al liberarse, la app pide borrar ese HABER. Si lo
+rechazan, el banco lo devuelve con un cargo igual y el ITF en positivo: también se
+borra el HABER, porque el cargo ya lo descuenta. La fecha sale del archivo o, si no
 está, es el siguiente día hábil (no conoce los feriados movibles).
 
 A los lotes del BCP se les agrega la glosa del banco: `LOTE PROV TLC 6884`.

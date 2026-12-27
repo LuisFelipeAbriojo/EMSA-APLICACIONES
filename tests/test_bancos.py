@@ -111,11 +111,13 @@ class Lectura(unittest.TestCase):
                 + fila("Saldo Contable", "Saldo Disponible", "Moneda") + fila("1,234.50", "0.00", "DOLARES")
                 + fila("F.Operac.", "F.Valor", "Referencia", "Importe", "ITF", "Num.Mvto")
                 + fila("02/12/2026", "", " PAGO ", "-2,000.00", "-0.10", "000008")
+                + fila("03/12/2026", "", "DEVUELTO", "-500.00", "0.05", "000009")
                 + fila("01/12/2026", "", "ABONO", "3,000.00", "-0.15", "000007") + "</table>")
         c = self.leer(html.encode("latin-1"))
         self.assertEqual((c.numero, c.empresa, c.moneda, c.saldo), (CTA_BBVA, "ONE SAC", "USD", 1234.5))
         self.assertEqual([(m.glosa, m.debe, m.haber) for m in c.movs],
-                         [("ABONO", 3000.0, 0.15), ("PAGO", 0.0, 2000.0), ("ITF", 0.0, 0.1)])
+                         [("ABONO", 3000.0, 0.15), ("PAGO", 0.0, 2000.0), ("ITF", 0.0, 0.1),
+                          ("DEVUELTO", 0.0, 500.0), ("ITF", 0.05, 0.0)])
 
     def test_otros_archivos_no_son_del_banco(self):
         self.assertIsNone(self.leer(b"hola"))
@@ -271,6 +273,22 @@ class Observados(unittest.TestCase):
                       [(dia(24), self.OB, 1000.0, 0.05)]):
             r = self.correr(filas, movs, 1099.95, 99.95)
             self.assertEqual(([m["estado"] for m in r["movs"]], r["diferencia"]), (["ya", "ya"], 0.0))
+
+    def test_rechazado(self):
+        vuelve = [(dia(28), "CARGO X", 0.0, 1000.0, "9"), (dia(28), "ITF", 0.05, 0.0, "9")]
+        ob = (dia(24), self.OB, 1000.0, 0.05, "2")
+        hoja = [(dia(24), self.OB, 1000.0, 1000.0), (dia(24), "ITF", 0.0, 0.05)]
+        r = self.correr(hoja, [ob, *vuelve], 100.0, 100.0, dia(28))
+        self.assertEqual((r["movs"][0]["rechazado"], r["movs"][0]["observado"], r["diferencia"]),
+                         ("28/12/2026", False, 0.0))
+        # Aunque el depósito ya no salga en el archivo.
+        r = self.correr(hoja, vuelve, 100.0, 100.0, dia(28))
+        self.assertEqual((r["observados_viejos"][0]["rechazado"], r["diferencia"]), (True, 0.0))
+        # Un cargo igual sin otra señal puede ser un BCR: solo se avisa.
+        r = self.correr(hoja, [ob, (dia(26), "TRANSF.INTERBANCARIA", 0.0, 1000.0, "9")],
+                        99.95, -900.05)
+        self.assertTrue(r["movs"][0]["observado"])
+        self.assertIn("mismo monto", r["movs"][0]["nota"])
 
     def test_observado_que_ya_no_sale_en_el_archivo(self):
         r = self.correr([(dia(20), self.OB, 1000.0, 1000.0), (dia(23), "A", 10.0, 0.0)],

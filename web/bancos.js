@@ -172,10 +172,11 @@ const porCambiar = (c) => c.movs.filter((m) => m.estado === "ya" && m.libre && m
 // Lo que mostrará la hoja al terminar todos los pasos.
 const saldoFinal = (c) => redondear(c.saldo_hoja
   + suma(elegidos(c).filter((m) => !m.observado).map(neto))
-  + suma(porCambiar(c).map((m) => (m.observado ? -neto(m) : neto(m)))));
+  + suma(porCambiar(c).map((m) => (m.observado ? -neto(m) : neto(m))))
+  + suma(c.observados_viejos.filter((f) => f.rechazado).map((f) => f.debe)));
 const observadosDe = (c) => c.movs.filter((m) => m.libre && m.observado && (m.incluir || m.estado === "ya"));
-const totalObservado = (c) => redondear(suma(observadosDe(c).map(neto)) + suma(c.observados_viejos.map((f) => f.debe)));
-const cuadra = (c) => { const d = diferenciaActual(c); return d != null && Math.abs(d) <= 0.05; };
+const totalObservado = (c) => redondear(suma(observadosDe(c).map(neto)) + suma(c.observados_viejos.filter((f) => !f.rechazado).map((f) => f.debe)));
+const cuadra = (c) => { const d = diferenciaActual(c); return d != null && Math.abs(d) <= 0.04; };
 
 function situacion(c) {
   if (c.estado === "sin_hoja") return ["sin", "Sin hoja"];
@@ -341,7 +342,7 @@ function cuadroSaldos(c, alCambiar) {
       const linea = el("div", "linea-alerta");
       const que = m.observado
         ? `no disponible hasta el ${m.libre}${m.nota ? `. ${m.nota}` : ""}`
-        : "ya disponible";
+        : m.rechazado ? `rechazado, el banco lo devolvió el ${m.rechazado}` : `ya disponible${m.nota ? `. ${m.nota}` : ""}`;
       const texto = el("p", "", `${m.fecha} · ${m.texto} · ${formatoMonto.format(m.debe)}${m.estado === "ya" && m.fila ? ` · fila ${m.fila}` : ""}: ${que}`);
       const acciones = el("span", "acciones-pie");
       if (m.observado) {
@@ -356,9 +357,9 @@ function cuadroSaldos(c, alCambiar) {
         });
         acciones.appendChild(cuando);
       }
-      const b = el("button", "mini", m.observado ? "Ya está disponible" : "Sigue observado");
+      const b = el("button", "mini", m.observado ? "Ya no está observado" : "Sigue observado");
       b.addEventListener("click", () => {
-        recordarMov(c, m, { observado: !m.observado, nota: "" });
+        recordarMov(c, m, { observado: !m.observado, nota: "", rechazado: null });
         caja.closest(".cuenta").querySelector(".tabla-banco")?.dispatchEvent(new Event("repintar"));
         alCambiar();
       });
@@ -367,8 +368,9 @@ function cuadroSaldos(c, alCambiar) {
       panel.appendChild(linea);
     }
     for (const f of c.observados_viejos) {
-      panel.appendChild(el("p", "", `Fila ${f.fila} · ${f.fecha} · ${f.concepto} · ${formatoMonto.format(f.debe)}: sigue anotado como `
-        + `observado, pero ya no sale en este archivo. Si se liberó, borra su HABER para que sume.`));
+      panel.appendChild(el("p", "", `Fila ${f.fila} · ${f.fecha} · ${f.concepto} · ${formatoMonto.format(f.debe)}: ${f.rechazado
+        ? "rechazado, el banco lo devolvió con un cargo." : "sigue anotado como "
+          + "observado, pero ya no sale en este archivo. Si se liberó, borra su HABER para que sume."}`));
     }
     caja.appendChild(panel);
   }
@@ -805,13 +807,19 @@ function pasosEnMedio(c) {
 
 // O/B que ya estaban en la hoja y cambiaron de situación. `desde`: a partir de
 // qué fila hay que contar las insertadas.
+const textoRechazo = (glosa, celda) => `Rechazado: ${glosa}. Borra el monto de ${celda}; el cargo de la devolución ya lo descuenta. `
+  + "Si se quedan los dos, se restaría dos veces.";
 function pasosObservados(c, paso, insertar, desde = Infinity) {
   const col = letraColumna(c.columnas.HABER);
   for (const m of porCambiar(c)) {
     const celda = `${col}${m.fila + (m.fila >= desde ? insertar : 0)}`;
     paso(m.observado
       ? `Observado: ${m.texto}. En ${celda} pon ${m.debe.toFixed(2)} para que no sume${c.col_ch != null ? `, y en ${letraColumna(c.col_ch)}${celda.slice(col.length)} la fecha ${m.libre}` : ""}.`
-      : `Ya está disponible: ${m.texto}. Borra el monto de ${celda} para que sume.`);
+      : m.rechazado ? textoRechazo(m.texto, celda)
+        : `Ya está disponible: ${m.texto}. Borra el monto de ${celda} para que sume.`);
+  }
+  for (const f of c.observados_viejos.filter((x) => x.rechazado)) {
+    paso(textoRechazo(f.concepto, `${col}${f.fila + (f.fila >= desde ? insertar : 0)}`));
   }
 }
 

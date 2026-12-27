@@ -23,7 +23,7 @@ from .xlsx import Libro, serial_a_fecha
 DIAS_FECHA_DISTINTA = 5  # la hoja puede tener otra fecha que el banco
 DIAS_PENDIENTE = 20
 TOLERANCIA_COMISION = 100.0
-CENTAVOS = 0.05  # redondeos que se arrastran en las hojas
+CENTAVOS = 0.04  # redondeos de las hojas; menos que el ITF más chico (0.05)
 DIAS_OBSERVADO = 10
 MAX_DUDOSOS = 12  # para probar combinaciones contra el saldo
 
@@ -85,6 +85,7 @@ class FilaHoja:
 # mismo monto que el DEBE para que no sume; al liberarse se borra. El ITF se cobra
 # igual, esté disponible o no, y va siempre en su propia fila, la siguiente.
 RE_OBSERVADO = re.compile(r"\bO/B\s*$")
+RE_RECHAZO = re.compile(r"\bO/B\b|DEVOL|DEVUEL|RECHAZ|EXTORN")
 FERIADOS = {(1, 1), (5, 1), (6, 29), (7, 23), (7, 28), (7, 29), (8, 6), (8, 30),
             (10, 8), (11, 1), (12, 8), (12, 9), (12, 25)}  # los de fecha fija
 
@@ -117,8 +118,32 @@ def _separar_itf(movs: list[MovBanco]) -> list[MovBanco]:
     return salida
 
 
-def _observacion(m: MovBanco, cuenta: "Cuenta", fila: "FilaHoja | None") -> dict:
+def _rechazo(movs: list[MovBanco], monto: float, fecha: date, nombre: str
+             ) -> tuple[MovBanco | None, bool]:
+    """Un O/B rechazado vuelve como un cargo por el mismo monto, con su ITF
+    devuelto. Da ese cargo y si es seguro: un cargo igual también puede ser un
+    BCR, así que hace falta otra señal (el ITF en positivo o la glosa)."""
+    posible = None
+    for i, c in enumerate(movs):
+        if (c.entra or abs(c.haber - monto) > 0.005
+                or not 0 <= (c.fecha - fecha).days <= DIAS_OBSERVADO):
+            continue
+        sigue = movs[i + 1] if i + 1 < len(movs) else None
+        glosa = _norm(c.glosa)
+        if ((sigue and sigue.glosa == "ITF" and sigue.entra and sigue.operacion == c.operacion)
+                or RE_RECHAZO.search(glosa) or glosa[:12] == _norm(nombre)[:12]):
+            return c, True
+        posible = posible or c
+    return posible, False
+
+
+def _observacion(m: MovBanco, cuenta: "Cuenta", fila: "FilaHoja | None",
+                 movs: list[MovBanco]) -> dict:
     """¿Sigue observado? Según la fecha y lo que el banco aún retiene."""
+    cargo, seguro = _rechazo(movs, m.debe, m.fecha, m.glosa)
+    if seguro:
+        return {"observado": False, "rechazado": cargo.fecha.strftime("%d/%m/%Y"),
+                "libre": cargo.fecha.strftime("%d/%m/%Y"), "nota": ""}
     libre = m.valor if m.valor and m.valor > m.fecha else siguiente_habil(m.fecha)
     hoy = cuenta.hoy or max(x.fecha for x in cuenta.movs)
     retenido = (None if cuenta.saldo is None or cuenta.disponible is None
@@ -134,6 +159,9 @@ def _observacion(m: MovBanco, cuenta: "Cuenta", fila: "FilaHoja | None") -> dict
         observado = retenido is not None and (hoy - libre).days <= 3
         if observado:
             nota = "Ya debería estar disponible, pero el banco todavía retiene dinero: confírmalo."
+    if cargo:
+        nota = (f"{nota} Hay un cargo por el mismo monto el {cargo.fecha:%d/%m/%Y} "
+                f"({cargo.glosa}): si es la devolución, marca que ya no está observado.").strip()
     return {"observado": observado, "libre": libre.strftime("%d/%m/%Y"), "nota": nota}
 
 
@@ -271,16 +299,21 @@ def _leer_bbva(html: str) -> Cuenta | None:
     for f in filas[cab + 1:]:
         if len(f) < 6 or not f[5].isdigit():
             continue
-        fecha, importe, cobrado = _fecha(f[0]), _importe(f[3]), abs(_importe(f[4]) or 0)
+        fecha, importe, cobrado = _fecha(f[0]), _importe(f[3]), -(_importe(f[4]) or 0)
         if fecha is None or not importe:
             continue
         leidos.append((int(f[5]), f[2], fecha, importe, cobrado, _fecha(f[1])))
     movs = []
     for num, glosa, fecha, importe, cobrado, valor in sorted(leidos, key=lambda x: x[0]):
+        # El ITF viene en negativo (lo cobran). En positivo lo devuelven: entra.
+        devuelto = MovBanco(fecha, "ITF", -cobrado, 0.0, str(num)) if cobrado < 0 else None
+        cobrado = max(cobrado, 0.0)
         if importe > 0:  # el ITF de un abono va en su misma fila
             movs.append(MovBanco(fecha, glosa, importe, cobrado, str(num), valor))
+            movs += [devuelto] if devuelto else []
             continue
         movs.append(MovBanco(fecha, glosa, 0.0, -importe, str(num)))
+        movs += [devuelto] if devuelto else []
         if cobrado:
             movs.append(MovBanco(fecha, "ITF", 0.0, cobrado, str(num)))
     empresa = titulos[1] if len(titulos) > 1 else ""
@@ -524,7 +557,7 @@ def comparar(cuenta: Cuenta, hoja: dict) -> dict:
              "fecha_hoja": fila.fecha.strftime("%d/%m/%Y") if fila and i in dudosos else "",
              "dudoso": i in dudosos}
         if _es_observable(m):
-            d.update(_observacion(m, cuenta, pares.get(i)), neutra=i in neutros)
+            d.update(_observacion(m, cuenta, pares.get(i), movs), neutra=i in neutros)
         if estado == "nuevo":  # ¿estaba anotado como pendiente debajo de la línea?
             opciones = [f for f in abajo if f.fila not in usadas and f.entra == m.entra
                         and abs(f.monto - m.monto) < 0.005
@@ -547,7 +580,8 @@ def comparar(cuenta: Cuenta, hoja: dict) -> dict:
         "disponible": cuenta.disponible, "ajuste": ajuste, "empalma": bool(emparejadas),
         "observados_viejos": [
             {"fila": f.fila, "fecha": f.fecha.strftime("%d/%m/%Y"), "concepto": f.concepto,
-             "debe": f.debe} for f in viejos],
+             "debe": f.debe, "rechazado": _rechazo(movs, f.debe, f.fecha, f.concepto)[1]}
+            for f in viejos],
         "saldo_banco": cuenta.saldo, "saldo_hoja": saldo_hoja, "diferencia": diferencia,
         "posterior": max(f.fecha for f in posteriores).strftime("%d/%m/%Y") if antiguo else None,
         "fila_posterior": min(f.fila for f in posteriores) if antiguo else None,
