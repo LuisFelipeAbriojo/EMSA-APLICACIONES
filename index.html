@@ -88,13 +88,20 @@
         <span>Mes</span>
         <input type="month" id="reg-mes">
       </label>
+      <label class="campo">
+        <span>Copiar y descargar para</span>
+        <select id="reg-formato">
+          <option value="base">Base 2027</option>
+          <option value="hoja">Hoja OVERNIGHT (2026)</option>
+        </select>
+      </label>
       <button id="reg-procesar" disabled>Cargando…</button>
     </section>
     <p id="reg-estado" class="estado">La empresa se reconoce por el nombre del archivo (p. ej. "ICP NOV 2026.xlsx"). Lo que cargues aquí o en Asientos queda guardado en este navegador.</p>
     <section id="reg-empresas" class="empresas-reg"></section>
     <details id="reg-hoja" class="panel-hoja">
-      <summary>Comparar con mi hoja OVERNIGHT</summary>
-      <p class="sub">Copia de tu Google Sheet las filas del mes (de DESDE a I. DÓLARES; da igual si incluyes la columna A o TOTAL) y pégalas aquí. Se guardan por mes en este navegador.</p>
+      <summary>Comparar con la base o con mi hoja OVERNIGHT</summary>
+      <p class="sub">Base 2027: copia las columnas A a I de OVERNIGHTS y pégalas aquí; pueden ir otros meses y las empresas de la otra persona. Hoja 2026: de DESDE a I. DÓLARES. Se guardan por mes en este navegador.</p>
       <textarea id="hoja-texto" rows="6" spellcheck="false" placeholder="10/11/2026	11/11/2026	NOVIEMBRE	INTERNATIONAL	BCP		150,000	3.10%	1		12.72"></textarea>
       <div class="acciones-hoja">
         <button type="button" id="hoja-comparar">Comparar</button>

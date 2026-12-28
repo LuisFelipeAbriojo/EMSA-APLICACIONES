@@ -426,6 +426,22 @@ class ExcelRegistro(unittest.TestCase):
                          ("DICIEMBRE", 700000.0, 0.0415, 80.69))
         self.assertNotIn(7, valores)  # DÓLARES vacío en un overnight en soles
 
+    def test_base_xlsx_usa_las_columnas_de_la_base(self):
+        import io
+        import json
+        from aplicador.web import registro_excel
+        from aplicador.xlsx import Libro
+        fila = {"desde": "30/11/2026", "hasta": "01/12/2026", "mes": "DICIEMBRE",
+                "empresa": "ONE", "banco": "BCP", "moneda": "PEN", "capital": 700000.0,
+                "tasa": "", "dias": 1, "interes": 80.69, "avisos": ["La glosa no trae la tasa."]}
+        libro = Libro(io.BytesIO(registro_excel(json.dumps([fila]), "base")))
+        filas = dict(libro.filas(libro.hojas[0]))
+        self.assertEqual(libro.hojas, ["OVERNIGHTS"])
+        self.assertEqual(filas[1][0][0], "Desde")  # empieza en la columna A
+        valores = {c: v for c, (v, _) in filas[2].items()}
+        self.assertEqual(valores, {0: 46356.0, 1: 46357.0, 2: "ONE", 3: "BCP", 4: "PEN",
+                                   5: 700000.0, 7: 80.69, 8: "La glosa no trae la tasa."})
+
 
 if __name__ == "__main__":
     unittest.main()

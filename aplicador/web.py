@@ -31,10 +31,12 @@ def recalcular(cfg_json: str, empresa: str, anio: int, mes: int,
     return json.dumps(resultado, ensure_ascii=False)
 
 
-def registro_excel(filas_json: str) -> bytes:
-    """Registro de overnights (lista de filas) como archivo .xlsx."""
-    from .xlsx_escritor import registro_xlsx
-    return registro_xlsx(json.loads(filas_json))
+def registro_excel(filas_json: str, formato: str = "hoja") -> bytes:
+    """Registro de overnights (lista de filas) como archivo .xlsx, con las
+    columnas de la hoja OVERNIGHT ("hoja") o de la base 2027 ("base")."""
+    from .xlsx_escritor import base_xlsx, registro_xlsx
+    escribir = base_xlsx if formato == "base" else registro_xlsx
+    return escribir(json.loads(filas_json))
 
 
 # ------------------------------------------------------- actualizar bancos

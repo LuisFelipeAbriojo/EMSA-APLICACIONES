@@ -68,6 +68,19 @@ Al recargar el Excel, la página compara sus códigos con los de la hoja:
 Borrar una alerta no toca el Excel ni AX. Se puede deshacer, y queda en
 **Alertas borradas** por si hay que restaurarla.
 
+## Registro de overnights y base 2027
+
+En **Registro de overnights** se elige para dónde copiar o descargar:
+
+- **Base 2027**: columnas A a I de la hoja `OVERNIGHTS` (Desde, Hasta, Empresa,
+  Banco, Moneda, Monto, Tasa anual, Interés del banco, Observación).
+- **Hoja OVERNIGHT (2026)**: el formato anterior, de DESDE a I. DÓLARES.
+
+Para pasar solo lo nuevo: copiar las columnas A a I de la base, pegarlas en
+**Comparar con la base**, y usar **Copiar los que faltan en la base**. Se pega en
+la primera fila vacía. Lo pegado puede traer otros meses y empresas que no están
+en esta app: no se comparan ni cuentan como error.
+
 ## Actualizar bancos
 
 Se arrastran juntos los archivos descargados del BCP (últimos movimientos o

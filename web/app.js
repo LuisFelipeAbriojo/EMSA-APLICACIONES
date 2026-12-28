@@ -10,7 +10,7 @@ const $ = (id) => document.getElementById(id);
 
 // Si el navegador mezcló una página vieja (en caché) con este script, falta
 // lo nuevo: se recarga una vez con otra URL para traer la página al día.
-if (!$("vista-registro") || !$("clasificador") || !$("descargas")) {
+if (!$("vista-registro") || !$("clasificador") || !$("descargas") || !$("reg-formato")) {
   const url = new URL(location.href);
   if (!url.searchParams.has("recarga")) {
     url.searchParams.set("recarga", Date.now());
@@ -681,6 +681,19 @@ const COLUMNAS_REGISTRO = ["DESDE", "HASTA", "MES", "Empresa", "BANCO", "SOLES",
   "TASA", "DÍAS", "I. SOLES", "I. DÓLARES"];
 const PREFIJO_REGMES = "regmes:";
 
+// Formato de la base 2027 (hoja OVERNIGHTS, columnas A a I): una columna de
+// moneda y una de monto. Lo demás (mes, días, USD) lo calcula la base.
+const COLUMNAS_BASE = ["Desde", "Hasta", "Empresa", "Banco", "Moneda", "Monto",
+  "Tasa anual", "Interés del banco", "Observación"];
+const CLAVE_FORMATO = "registro:formato";
+const formatoRegistro = () => (localStorage.getItem(CLAVE_FORMATO) === "hoja" ? "hoja" : "base");
+
+function valoresBase(f) {
+  return [f.desde, f.hasta, f.empresa, f.banco, f.moneda,
+    f.capital == null ? "" : String(f.capital), f.tasa, f.interes.toFixed(2),
+    f.avisos.join(" ").replace(/\s+/g, " ")];
+}
+
 function valoresRegistro(f) {
   const soles = f.moneda === "PEN";
   const num = (v) => (v == null ? "" : String(v));
@@ -740,7 +753,7 @@ function filasDelMes(periodo) {
 
 function descargarExcel(filas, periodo) {
   const crear = pyodide.pyimport("aplicador.web").registro_excel;
-  const proxy = crear(JSON.stringify(filas));
+  const proxy = crear(JSON.stringify(filas), formatoRegistro());
   const bytes = proxy.toJs();
   proxy.destroy();
   const blob = new Blob([bytes], {
@@ -796,11 +809,25 @@ function numero(t) {
   return limpio === "" || limpio === "-" ? null : Number(limpio);
 }
 
-// Filas pegadas de la hoja OVERNIGHT (B..L, con o sin la columna A).
+// Fila pegada de la base 2027: se reconoce porque la quinta columna es la moneda.
+function filaDeBase(c, linea) {
+  const moneda = mayus(c[4]);
+  if (!["PEN", "USD"].includes(moneda) || !normFecha(c[1])) return null;
+  return {
+    linea, desde: normFecha(c[0]), hasta: normFecha(c[1]), mes: "", empresa: mayus(c[2]),
+    banco: mayus(c[3]), moneda, capital: numero(c[5]) || 0, tasa: numero(c[6]),
+    dias: null, interes: numero(c[7]),
+  };
+}
+
+// Filas pegadas de la base 2027 (A..I) o de la hoja OVERNIGHT (B..L, con o sin
+// la columna A).
 function parsearHoja(texto) {
   const filas = [];
   texto.split(/\r?\n/).forEach((linea, i) => {
     let c = linea.split("\t");
+    const deBase = filaDeBase(c, i + 1);
+    if (deBase) { filas.push(deBase); return; }
     if (!normFecha(c[0]) && !normFecha(c[1]) && normFecha(c[2])) c = c.slice(1); // venía con la columna A
     if (!normFecha(c[0]) && normFecha(c[1])) c = c.slice(1);
     const hasta = normFecha(c[1]);
@@ -883,13 +910,20 @@ function mostrarRegistroMes() {
   const caja = $("registro");
   caja.innerHTML = "";
   caja.hidden = false;
-  const tsv = (lista) => lista.map((f) => valoresRegistro(f).join("\t")).join("\n");
+  const enBase = formatoRegistro() === "base";
+  $("reg-formato").value = enBase ? "base" : "hoja";
+  const valoresFila = enBase ? valoresBase : valoresRegistro;
+  const tsv = (lista) => lista.map((f) => valoresFila(f).join("\t")).join("\n");
 
+  // La base se copia entera (todos los meses y las dos personas): solo se
+  // comparan las filas del mes que se está viendo.
   const textoHoja = localStorage.getItem(`${PREFIJO_HOJA}${periodo}`) || "";
   if (document.activeElement !== $("hoja-texto")) $("hoja-texto").value = textoHoja;
-  const filasHoja = textoHoja ? parsearHoja(textoHoja) : [];
+  const filasHoja = textoHoja
+    ? parsearHoja(textoHoja).filter((h) => h.hasta.slice(3) === periodo) : [];
   const comp = filasHoja.length ? comparar(filas, filasHoja) : null;
   const enHoja = (f, i) => estaRegistrado(f) || (comp && comp.porFila.get(i).estado !== "falta");
+  const destino = enBase ? "la base" : "la hoja";
   const soloProblemas = comp && $("solo-problemas").checked;
 
   const titulo = el("div", "titulo-codigos");
@@ -898,8 +932,9 @@ function mostrarRegistroMes() {
     const descargar = el("button", "", "⬇ Descargar Excel");
     descargar.addEventListener("click", () => descargarExcel(filas, periodo));
     const pendientes = filas.filter((f, i) => !enHoja(f, i));
-    const copiarPend = el("button", "mini", `Copiar los ${pendientes.length} que faltan en la hoja`);
+    const copiarPend = el("button", "mini", `Copiar los ${pendientes.length} que faltan en ${destino}`);
     copiarPend.disabled = !pendientes.length;
+    copiarPend.title = "Pégalos en la primera fila vacía" + (enBase ? " de OVERNIGHTS, desde la columna A" : "");
     copiarPend.addEventListener("click", () => copiar(tsv(pendientes)));
     const copiarTodo = el("button", "mini", `Copiar todos (${filas.length})`);
     copiarTodo.addEventListener("click", () => copiar(tsv(filas)));
@@ -932,8 +967,11 @@ function mostrarRegistroMes() {
   caja.appendChild(el("p", "sub",
     "Una fila por overnight cuyo abono (HASTA) cae en el mes, ya aplicado o no. AX: si el " +
     "cargo y el abono ya tienen código de lote en el Excel del banco. Hoja: lo que pegaste de " +
-    "tu hoja OVERNIGHT. El Excel descargado empieza en la columna B; al copiar se pega desde " +
-    "DESDE hasta I. DÓLARES."));
+    (enBase
+      ? "la base. Al copiar se pega en la primera fila vacía de OVERNIGHTS, desde la columna A; " +
+        "las columnas grises no se tocan."
+      : "tu hoja OVERNIGHT. El Excel descargado empieza en la columna B; al copiar se pega desde " +
+        "DESDE hasta I. DÓLARES.")));
 
   const tabla = el("table", "lineas registro");
   const cab = tabla.createTHead().insertRow();
@@ -983,8 +1021,8 @@ function mostrarRegistroMes() {
     tr.appendChild(el("td", "num", f.total_usd == null ? "" : formatoMonto.format(f.total_usd)));
     const accion = el("td", "accion");
     const boton = el("button", "mini", "fila");
-    boton.title = "Copiar la fila (DESDE a I. DÓLARES)";
-    boton.addEventListener("click", () => copiar(valores.join("\t"), tr));
+    boton.title = enBase ? "Copiar la fila para la base (columnas A a I)" : "Copiar la fila (DESDE a I. DÓLARES)";
+    boton.addEventListener("click", () => copiar(valoresFila(f).join("\t"), tr));
     accion.appendChild(boton);
     tr.appendChild(accion);
 
@@ -1050,6 +1088,10 @@ function estadoRegistro(texto, error = false) {
 }
 
 $("reg-mes").addEventListener("change", mostrarRegistroMes);
+$("reg-formato").addEventListener("change", () => {
+  localStorage.setItem(CLAVE_FORMATO, $("reg-formato").value);
+  mostrarRegistroMes();
+});
 
 $("reg-procesar").addEventListener("click", async () => {
   const archivos = [...$("reg-archivos").files];
