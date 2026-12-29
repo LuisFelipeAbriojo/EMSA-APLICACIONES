@@ -25,7 +25,8 @@ DIAS_PENDIENTE = 20
 TOLERANCIA_COMISION = 100.0
 CENTAVOS = 0.04  # redondeos de las hojas; menos que el ITF más chico (0.05)
 DIAS_OBSERVADO = 10
-MAX_DUDOSOS = 12  # para probar combinaciones contra el saldo
+MAX_BLOQUE = 800  # más que eso es un archivo de hace semanas
+MAX_DUDOSOS = 20  # para probar combinaciones contra el saldo
 
 
 @dataclass
@@ -61,6 +62,7 @@ class Cuenta:
     archivos: list[str] = field(default_factory=list)
     disponible: float | None = None  # BBVA: contable menos lo retenido
     hoy: date | None = None  # día en que se descargó
+    historico: bool = False
 
 
 @dataclass
@@ -247,7 +249,7 @@ def _leer_bcp(ruta: str) -> Cuenta | None:
     movs.sort(key=lambda m: (m.fecha, not m.entra, -m.monto))
     numero, _, empresa = str(filas[1].get(1, "")).partition(" - ")
     return Cuenta("BCP", _digitos(numero), empresa.strip(),
-                  _moneda(filas.get(2, {}).get(1)), saldo, movs)
+                  _moneda(filas.get(2, {}).get(1)), saldo, movs, historico=historico)
 
 
 def _moneda(texto) -> str:
@@ -323,6 +325,24 @@ def _leer_bbva(html: str) -> Cuenta | None:
                   hoy=date(*map(int, dia.groups())) if dia else None)
 
 
+def _repetidos(a: Cuenta, b: Cuenta) -> list[tuple[MovBanco, MovBanco]]:
+    """Movimientos que están en los dos archivos. Los distingue el número de
+    operación: dos EFECTIVO iguales son dos, y uno que el banco pasó de un día a
+    otro sigue siendo uno. Si los números de los archivos no son comparables, se
+    usa fecha, glosa y monto."""
+    def cruzar(iguales):
+        libres, pares = list(b.movs), []
+        for m in a.movs:
+            x = next((x for x in libres if abs(x.neto - m.neto) < 0.005 and iguales(m, x)), None)
+            if x:
+                libres.remove(x)
+                pares.append((m, x))
+        return pares
+    pares = cruzar(lambda m, x: _misma_operacion(m.operacion, x.operacion)
+                   and abs((m.fecha - x.fecha).days) <= DIAS_FECHA_DISTINTA)
+    return pares or cruzar(lambda m, x: m.fecha == x.fecha and _norm(m.glosa) == _norm(x.glosa))
+
+
 def juntar(cuentas: list[Cuenta]) -> list[Cuenta]:
     """Une los archivos repetidos de una misma cuenta sin duplicar movimientos."""
     por_cuenta: dict[tuple[str, str], Cuenta] = {}
@@ -332,19 +352,17 @@ def juntar(cuentas: list[Cuenta]) -> list[Cuenta]:
         if otra is None:
             por_cuenta[clave] = c
             continue
-        def ultima(x):
-            return max((m.fecha for m in x.movs), default=date.min)
-        base, extra = (c, otra) if ultima(c) > ultima(otra) else (otra, c)
-        def firma(m):
-            return (m.fecha, m.debe, m.haber, _norm(m.glosa))
-        ya = Counter(firma(m) for m in base.movs)
-        nuevos = []
-        for m in extra.movs:
-            if ya[firma(m)]:
-                ya[firma(m)] -= 1
-            else:
-                nuevos.append(m)
-        base.movs += nuevos
+        # El saldo es el del archivo más reciente.
+        def reciente(x):
+            return (x.hoy or date.min, max((m.fecha for m in x.movs), default=date.min),
+                    not x.historico)
+        base, extra = (c, otra) if reciente(c) > reciente(otra) else (otra, c)
+        pares = _repetidos(base, extra)
+        for m, x in pares:
+            if extra.historico and not base.historico:
+                m.fecha = x.fecha  # la fecha definitiva es la del histórico
+        ya = {id(x) for _, x in pares}
+        base.movs += [m for m in extra.movs if id(m) not in ya]
         if c.banco == "BBVA":
             base.movs.sort(key=lambda m: int(m.operacion or 0))
         else:
@@ -425,64 +443,144 @@ def leer_hoja_banco(libro: Libro, hoja: str) -> dict | None:
 
 
 # -------------------------------------------------------------- comparación
-def _emparejar(movs, filas):
-    """Movimientos que ya están: mismo día, lado y monto (primero, además, la
-    misma glosa). Devuelve {índice del movimiento: fila}, y los que solo
-    coinciden con otra fecha cercana."""
+# Dos operaciones distintas pueden tener el mismo nombre y monto ("EFECTIVO
+# RNAVARRO" dos veces el mismo día). Y lo que cambia de nombre en la hoja son las
+# transferencias, los lotes, los overnights...: un depósito en efectivo, una
+# comisión o un ITF, nunca por otra cosa.
+FAMILIAS = [("EFECTIVO", re.compile(r"^(EFECTIVO|ENTR\.?\s*EFEC|INGRESO EN EFEC)")),
+            ("ITF", re.compile(r"^(IMPUESTO )?ITF\b")),
+            ("COMISION", re.compile(r"^(COM\b|COMIS|ENVIO\.?\s*EST|PORTE|MANTENIM)"))]
+
+
+def _familia(glosa: str) -> str | None:
+    texto = _norm(glosa).lstrip("* ")
+    return next((nombre for nombre, patron in FAMILIAS if patron.search(texto)), None)
+
+
+def _misma_glosa(m: MovBanco, f: FilaHoja) -> bool:
+    """La glosa del banco, tal cual o con algo agregado al final."""
+    glosa, concepto = _norm(m.glosa), _norm(f.concepto)
+    return glosa == concepto or (len(glosa) >= 8 and concepto.startswith(glosa + " "))
+
+
+def _pudo_renombrarse(m: MovBanco, f: FilaHoja) -> bool:
+    familia = _familia(m.glosa)
+    if familia != _familia(f.concepto):
+        return False
+    return familia != "EFECTIVO"
+
+
+def _misma_operacion(a: str, b: str) -> bool:
+    a, b = a.lstrip("0"), b.lstrip("0")
+    return bool(a) and a == b
+
+
+def _emparejar(movs, filas, abajo=()):
+    """Movimientos que ya están en la hoja: {índice: fila}. Aparte van los
+    dudosos: {índice: (fila, qué tan probable es que sea la misma)}."""
     libres = {f.fila: f for f in filas if f.monto and f.fecha}
-    pares, otra_fecha = {}, {}
+    pares, dudosos = {}, {}
 
-    def buscar(destino, condicion, orden=lambda m, f: 0):
-        for i, m in enumerate(movs):
-            if i in pares or i in otra_fecha:
+    def dias(m, f):
+        return abs((f.fecha - m.fecha).days)
+
+    def buscar(condicion, orden=lambda m, f: 0, probable=None):
+        opciones = sorted(
+            ((orden(m, f), dias(m, f), f.fila, i) for i, m in enumerate(movs)
+             if i not in pares and i not in dudosos
+             for f in libres.values()
+             if f.entra == m.entra and abs(f.monto - m.monto) < 0.005 and condicion(m, f)))
+        for _, _, fila, i in opciones:
+            if fila not in libres or i in pares or i in dudosos:
                 continue
-            opciones = [f for f in libres.values() if f.entra == m.entra
-                        and abs(f.monto - m.monto) < 0.005 and condicion(m, f)]
-            if opciones:
-                f = min(opciones, key=lambda f: (orden(m, f), f.fila))
-                destino[i] = f
-                del libres[f.fila]
-    buscar(pares, lambda m, f: f.fecha == m.fecha and _norm(f.concepto) == _norm(m.glosa))
-    buscar(pares, lambda m, f: f.fecha == m.fecha)
+            f = libres.pop(fila)
+            if probable is None:
+                pares[i] = f
+            else:
+                dudosos[i] = (f, probable(movs[i], f))
+
+    # El número de operación manda, si la hoja lo tiene.
+    buscar(lambda m, f: _misma_operacion(m.operacion, f.operacion)
+           and dias(m, f) <= DIAS_FECHA_DISTINTA)
+
+    # Con números distintos, son dos operaciones aunque lo demás sea igual.
+    def compatible(m, f):
+        return not (m.operacion and f.operacion and f.operacion.isdigit()
+                    and len(f.operacion.lstrip("0")) >= 4)
+    buscar(lambda m, f: compatible(m, f) and f.fecha == m.fecha and _misma_glosa(m, f))
+    buscar(lambda m, f: compatible(m, f) and f.fecha == m.fecha and _pudo_renombrarse(m, f),
+           lambda m, f: _familia(m.glosa) is not None)
     # Un observado puede estar en la hoja con la fecha en que se libera.
-    buscar(pares, lambda m, f: _es_observable(m) and _norm(f.concepto) == _norm(m.glosa)
-           and abs((f.fecha - m.fecha).days) <= DIAS_OBSERVADO)
-    buscar(otra_fecha, lambda m, f: abs((f.fecha - m.fecha).days) <= DIAS_FECHA_DISTINTA,
-           lambda m, f: (_norm(f.concepto) != _norm(m.glosa), abs((f.fecha - m.fecha).days)))
-    return pares, otra_fecha, libres
+    buscar(lambda m, f: _es_observable(m) and _norm(f.concepto) == _norm(m.glosa)
+           and dias(m, f) <= DIAS_OBSERVADO)
+
+    # Lo demás no es seguro: lo decide el saldo. El banco a veces cambia de día
+    # lo que se hace de noche, después de cobrar el ITF.
+    pendientes = Counter((f.entra, round(f.monto, 2)) for f in abajo)
+
+    def probabilidad(m, f):
+        if pendientes[(m.entra, round(m.monto, 2))]:
+            return 0.1  # sigue anotado como pendiente: aún no se había puesto
+        if _misma_glosa(m, f):
+            base = 0.4 if _familia(m.glosa) else 0.8
+        else:
+            base = 0.5
+        return base if dias(m, f) <= 1 else base * 0.6
+    buscar(lambda m, f: compatible(m, f) and dias(m, f) <= DIAS_FECHA_DISTINTA
+           and (_misma_glosa(m, f) or _pudo_renombrarse(m, f)),
+           lambda m, f: (not _misma_glosa(m, f)), probabilidad)
+    buscar(lambda m, f: compatible(m, f) and f.fecha == m.fecha, probable=lambda m, f: 0.1)
+    return pares, dudosos, libres
 
 
-def _resolver_dudosos(movs, dudosos: list[int], falta: float) -> tuple[set[int], bool]:
-    """Cuáles de los dudosos son nuevos, según el saldo: `falta` es lo que
-    tendrían que sumar. Devuelve la combinación que más se acerca y si es segura
-    (cuadra, y es la única que cuadra)."""
+def _resolver_dudosos(movs, dudosos: dict[int, tuple], falta: float) -> tuple[set[int], bool]:
+    """Cuáles de los dudosos son nuevos. `falta` es lo que tendrían que sumar
+    para llegar al saldo: entre las combinaciones que cuadran, la más probable.
+    Es segura si es la única. Si ninguna cuadra, cada uno por su cuenta."""
+    solos = {i for i, (_, p) in dudosos.items() if p < 0.6}
     if len(dudosos) > MAX_DUDOSOS:
-        return set(), False
-    opciones = []
-    for n in range(len(dudosos) + 1):
-        for combo in combinations(dudosos, n):
-            resto = abs(sum(movs[i].neto for i in combo) - falta)
-            firma = tuple(sorted((movs[i].fecha, movs[i].neto, movs[i].glosa) for i in combo))
-            opciones.append((round(resto, 2), n, firma, combo))
-    mejor = min(opciones, key=lambda o: o[:2])
-    # Dos movimientos idénticos son intercambiables: no cuentan como otra opción.
-    exactas = {o[2] for o in opciones if o[0] <= CENTAVOS}
-    return set(mejor[3]), len(exactas) == 1
+        return solos, False
+
+    # Se parte en dos mitades para poder probar todas las combinaciones.
+    def mitad(indices):
+        sumas = {}
+        for n in range(len(indices) + 1):
+            for combo in combinations(indices, n):
+                peso = 1.0
+                for i in indices:
+                    p = dudosos[i][1]
+                    peso *= (1 - p) if i in combo else p
+                centavos = round(sum(movs[i].neto for i in combo) * 100)
+                sumas.setdefault(centavos, []).append((peso, combo))
+        return sumas
+    indices = list(dudosos)
+    corte = len(indices) // 2
+    una, otra = mitad(indices[:corte]), mitad(indices[corte:])
+    meta, margen = round(falta * 100), round(CENTAVOS * 100)
+    exactas = {}
+    for suma, lista in una.items():
+        for resto in range(meta - suma - margen, meta - suma + margen + 1):
+            for peso_b, combo_b in otra.get(resto, ()):
+                for peso_a, combo_a in lista:
+                    combo = combo_a + combo_b
+                    # Dos movimientos idénticos son intercambiables: no son otra opción.
+                    firma = tuple(sorted((movs[i].fecha, movs[i].neto, movs[i].glosa) for i in combo))
+                    exactas[firma] = max(exactas.get(firma, (0, ())), (peso_a * peso_b, combo))
+    if not exactas:
+        return solos, False
+    return set(max(exactas.values())[1]), len(exactas) == 1
 
 
-def _bloque_del_dia(arriba: list[FilaHoja], nuevos: list[MovBanco], ultima: int) -> dict | None:
+def _bloque_del_dia(arriba: list[FilaHoja], dia: date, ultima: int) -> dict | None:
     """BCP: cada día va completo, primero los abonos y luego los cargos, de
     mayor a menor, sin importar qué ya estaba. Devuelve las filas de la hoja que
     hay que volver a pegar junto con lo nuevo, desde el primer día con novedades.
     None si en medio hay algo que no es un movimiento y se perdería."""
-    if not nuevos:
-        return None
-    dia = min(m.fecha for m in nuevos)
     inicio = max((f.fila for f in arriba if f.fecha and f.fecha < dia), default=None)
     if inicio is None:
         return None
     filas = [f for f in arriba if f.fila > inicio]
-    if any(f.fecha is None or not f.monto for f in filas):
+    if len(filas) > MAX_BLOQUE or any(f.fecha is None or not f.monto for f in filas):
         return None
     return {"inicio": inicio + 1, "ultima": max(ultima, inicio), "filas": [
         {"fila": f.fila, "fecha": f.fecha.strftime("%d/%m/%Y"), "glosa": f.concepto,
@@ -502,13 +600,15 @@ def comparar(cuenta: Cuenta, hoja: dict) -> dict:
     cerca = [f for f in arriba if f.fecha
              and abs((f.fecha - desde).days) <= DIAS_OBSERVADO
              or f.fecha and desde <= f.fecha]
-    pares, otra_fecha, sobran = _emparejar(movs, cerca)
+    pares, inciertos, sobran = _emparejar(movs, cerca, abajo)
+    otra_fecha = {i: f for i, (f, _) in inciertos.items()}
     # En filas de antes, el ITF de un O/B puede estar en la misma del depósito.
     for i, f in list(pares.items()):
         if (_es_observable(movs[i]) and f.haber and not _neutra(f) and i + 1 < len(movs)
                 and movs[i + 1].glosa == "ITF" and i + 1 not in pares
                 and abs(movs[i + 1].haber - f.haber) < 0.005):
             otra_fecha.pop(i + 1, None)
+            inciertos.pop(i + 1, None)
             pares[i + 1] = f
 
     # Si la hoja ya tiene días posteriores al archivo, se compara hasta ahí.
@@ -530,10 +630,20 @@ def comparar(cuenta: Cuenta, hoja: dict) -> dict:
                    - sum(f.debe - f.haber for f in posteriores), 2)
     nuevos = [i for i in range(len(movs)) if i not in pares and i not in otra_fecha]
     diferencia, dudosos = None, set(otra_fecha)
-    if cuenta.saldo is not None and saldo_hoja is not None and (nuevos or not antiguo):
+    if cuenta.saldo is not None and saldo_hoja is not None and (nuevos or inciertos or not antiguo):
         falta = round(cuenta.saldo - saldo_hoja - ajuste - sum(movs[i].neto for i in nuevos), 2)
-        elegidos, seguro = _resolver_dudosos(movs, list(otra_fecha), falta)
+        elegidos, seguro = _resolver_dudosos(movs, inciertos, falta)
         diferencia = round(falta - sum(movs[i].neto for i in elegidos), 2) + 0.0
+        # Un ITF o una comisión puede estar sumado en otra fila de la hoja.
+        if abs(diferencia) > CENTAVOS and inciertos:
+            for i in [i for i in nuevos if _familia(movs[i].glosa) in ("ITF", "COMISION")]:
+                otros, _ = _resolver_dudosos(movs, inciertos, falta + movs[i].neto)
+                resto = falta + movs[i].neto - sum(movs[k].neto for k in otros)
+                if abs(resto) <= CENTAVOS:
+                    elegidos, seguro, diferencia = otros, False, round(resto, 2) + 0.0
+                    nuevos.remove(i)
+                    dudosos.add(i)
+                    break
         nuevos = sorted([*nuevos, *elegidos])
         if seguro:
             dudosos = set()
@@ -544,8 +654,12 @@ def comparar(cuenta: Cuenta, hoja: dict) -> dict:
                 nuevos.remove(sobra[0])
                 dudosos.add(sobra[0])
                 diferencia = round(diferencia + movs[sobra[0]].neto, 2) + 0.0
+    else:
+        nuevos = sorted([*nuevos, *(i for i, (_, p) in inciertos.items() if p < 0.6)])
 
     ultima = max((f.fila for f in arriba), default=linea)
+    # BCP: el día completo, también si ya estaba todo (para poder reordenarlo).
+    fechas = [movs[i].fecha for i in {*nuevos, *dudosos}] or ([] if antiguo else [hasta])
     salida, usadas = [], set()
     for i, m in enumerate(movs):
         estado = "nuevo" if i in nuevos else "ya"
@@ -554,7 +668,8 @@ def comparar(cuenta: Cuenta, hoja: dict) -> dict:
              "haber": m.haber, "operacion": m.operacion, "estado": estado,
              "fila": fila.fila if fila and (estado == "ya" or i in dudosos) else None,
              "concepto_hoja": fila.concepto if fila and (estado == "ya" or i in dudosos) else "",
-             "fecha_hoja": fila.fecha.strftime("%d/%m/%Y") if fila and i in dudosos else "",
+             "fecha_hoja": (fila.fecha.strftime("%d/%m/%Y") if fila and fila.fecha
+                            and (i in dudosos or fila.fecha != m.fecha) else ""),
              "dudoso": i in dudosos}
         if _es_observable(m):
             d.update(_observacion(m, cuenta, pares.get(i), movs), neutra=i in neutros)
@@ -585,9 +700,8 @@ def comparar(cuenta: Cuenta, hoja: dict) -> dict:
         "saldo_banco": cuenta.saldo, "saldo_hoja": saldo_hoja, "diferencia": diferencia,
         "posterior": max(f.fecha for f in posteriores).strftime("%d/%m/%Y") if antiguo else None,
         "fila_posterior": min(f.fila for f in posteriores) if antiguo else None,
-        "bloque": (_bloque_del_dia(
-                       arriba, [movs[i] for i in {*nuevos, *dudosos}], ultima)
-                   if cuenta.banco == "BCP" and not antiguo else None),
+        "bloque": (_bloque_del_dia(arriba, min(fechas), ultima)
+                   if cuenta.banco == "BCP" and movs and fechas else None),
         "linea": linea, "ultima_fila": ultima, "libres": linea - ultima,
         "columnas": hoja["columnas"], "col_op": hoja["col_op"], "col_ch": hoja["col_ch"],
     }

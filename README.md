@@ -77,6 +77,11 @@ históricos) y del BBVA (`ci00_excel`) y los Excel de las empresas. La app:
   (los números de cuenta no se guardan en este repositorio);
 - separa lo que ya está de lo nuevo por fecha, lado y monto, aunque la glosa
   haya cambiado, y usa el saldo del banco para resolver las dudas;
+- no confunde operaciones con el mismo nombre: un EFECTIVO, una comisión o un ITF
+  nunca se renombran, así que solo valen por uno igual del mismo día; las
+  transferencias, lotes y overnights sí pueden tener otra glosa u otra fecha
+  cercana (el banco cambia de día lo que se hace de noche);
+- junta el histórico y los últimos movimientos por el número de operación;
 - reconoce lo que estaba anotado como pendiente debajo de la **línea roja** y
   sugiere esa glosa;
 - da las filas para copiar y los pasos: cuántas insertar, dónde pegar y qué

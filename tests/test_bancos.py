@@ -226,6 +226,60 @@ class Comparacion(unittest.TestCase):
         self.assertEqual([c["diferencia"] for c in r], [0.0, 0.0])
 
 
+class MismoNombre(unittest.TestCase):
+    """Operaciones distintas con el mismo nombre, y una misma que cambia de día."""
+    EF = "EFECTIVO RNAVARRO"
+
+    def correr(self, reales, movs, saldo, **kw):
+        r, = actualizar([cuenta(movs, saldo)], {"BCP$": hoja_bcp(reales, **kw)})
+        return r
+
+    def estados(self, r):
+        return [m["estado"] for m in r["movs"]]
+
+    def test_efectivo_igual_al_de_ayer_es_otro(self):
+        ayer = [(dia(1), "A", 1.0, 0.0), (dia(2), self.EF, 500.0, 0.0), (dia(2), self.EF, 500.0, 0.0)]
+        movs = [(dia(3), self.EF, 500.0, 0.0, "11"), (dia(3), self.EF, 500.0, 0.0, "12")]
+        for saldo in (3001.0, None, 9999.0):  # aunque el saldo no ayude
+            self.assertEqual(self.estados(self.correr(ayer, movs, saldo)), ["nuevo", "nuevo"], saldo)
+
+    def test_efectivo_de_otra_persona_no_es_el_mismo(self):
+        r = self.correr([(dia(1), "A", 1.0, 0.0), (dia(3), "EFECTIVO LSANCHEZ", 500.0, 0.0)],
+                        [(dia(3), self.EF, 500.0, 0.0, "11")], 2001.0)
+        self.assertEqual(self.estados(r), ["nuevo"])
+
+    def test_transferencia_renombrada_si_es_la_misma(self):
+        reales = [(dia(1), "A", 1.0, 0.0), (dia(3), self.EF, 500.0, 0.0),
+                  (dia(3), "CAMBIO DOLARES CON ICP", 500.0, 0.0)]
+        r = self.correr(reales, [(dia(3), "A 191 123 1", 500.0, 0.0, "1"), (dia(3), self.EF, 500.0, 0.0, "2"),
+                                 (dia(3), self.EF, 500.0, 0.0, "3")], 2501.0)
+        self.assertEqual(self.estados(r), ["ya", "ya", "nuevo"])
+        self.assertEqual(r["movs"][0]["concepto_hoja"], "CAMBIO DOLARES CON ICP")
+
+    def test_de_noche_el_banco_la_pasa_al_dia_siguiente(self):
+        reales = [(dia(1), "A", 1.0, 0.0), (dia(2), "BCR DEL BBVA", 700.0, 0.0)]
+        r = self.correr(reales, [(dia(3), "TRANSF.BCO.BBVA", 700.0, 0.0, "1"), (dia(3), "N", 5.0, 0.0, "2")], 1706.0)
+        self.assertEqual(self.estados(r), ["ya", "nuevo"])
+        self.assertEqual(r["movs"][0]["fecha_hoja"], "02/12/2026")
+
+    def test_historico_y_ultimos_juntos(self):
+        # La operación 77 salió ayer con fecha 3 y en el histórico quedó con fecha 2.
+        ult = cuenta([(dia(3), self.EF, 500.0, 0.0, "0000078"), (dia(3), "DE X SAC", 9.0, 0.0, "0000077")], 1510.0)
+        his = cuenta([(dia(2), "DE X SAC", 9.0, 0.0, "00000077"), (dia(2), self.EF, 500.0, 0.0, "00000076")], 1.0)
+        his.historico = True
+        c, = b.juntar([his, ult])
+        self.assertEqual([(m.fecha.day, m.operacion) for m in c.movs],
+                         [(2, "00000076"), (2, "0000077"), (3, "0000078")])
+        self.assertEqual(c.saldo, 1510.0)
+
+    def test_dia_completo_aunque_haya_algo_posterior_o_nada_nuevo(self):
+        reales = [(dia(1), "A", 1.0, 0.0), (dia(2), "B", 5.0, 0.0), (dia(4), "OVERNIGHT", 0.0, 3.0)]
+        r = self.correr(reales, [(dia(2), "B", 5.0, 0.0, "1"), (dia(2), "C", 7.0, 0.0, "2")], 1013.0)
+        self.assertEqual(([f["glosa"] for f in r["bloque"]["filas"]], r["diferencia"]), (["B", "OVERNIGHT"], 0.0))
+        r = self.correr(reales[:2], [(dia(2), "B", 5.0, 0.0, "1")], 1006.0)
+        self.assertEqual(([f["glosa"] for f in r["bloque"]["filas"]], self.estados(r)), (["B"], ["ya"]))
+
+
 class Observados(unittest.TestCase):
     """Pagos O/B: suman en el contable del BBVA, pero no están disponibles."""
     OB = "201TRANSPORTES SAC O/B"

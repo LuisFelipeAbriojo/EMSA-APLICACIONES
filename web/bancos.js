@@ -213,9 +213,10 @@ function mostrarBancos(cuentas) {
     && !c.movs.some((m) => m.libre && m.observado));
   for (const c of cuentas) if (!alDia.includes(c)) caja.appendChild(tarjetaCuenta(c, pintarResumen));
   if (alDia.length) {
-    const det = el("details", "panel-hoja");
+    const det = el("details", "panel-hoja sin-nuevos");
     det.appendChild(el("summary", "", `Cuentas sin nada nuevo (${alDia.length})`));
     for (const c of alDia) {
+      if (c.bloque) { det.appendChild(tarjetaCuenta(c, pintarResumen)); continue; }
       det.appendChild(el("p", "sub", `${c.empresa} · ${c.hoja}: ${situacion(c)[1].toLowerCase()}`
         + (c.posterior ? `. El archivo es más antiguo que la hoja, que llega al ${c.posterior}.` : "")));
     }
@@ -298,7 +299,8 @@ function tarjetaCuenta(c, alCambiar) {
     det.appendChild(el("summary", "", `Ya estaban en la hoja (${ya.length})`
       + (c.sin_banco.length ? ` · En la hoja pero no en el archivo del banco (${c.sin_banco.length})` : "")));
     for (const m of ya) {
-      det.appendChild(el("p", "sub", `Fila ${m.fila} · ${m.fecha} · ${m.concepto_hoja || m.glosa} · ${formatoMonto.format(m.debe || m.haber)}`));
+      det.appendChild(el("p", "sub", `Fila ${m.fila} · ${m.fecha} · ${m.concepto_hoja || m.glosa} · ${formatoMonto.format(m.debe || m.haber)}`
+        + (m.fecha_hoja && !m.libre ? ` · en la hoja está con fecha ${m.fecha_hoja}` : "")));
     }
     if (c.sin_banco.length) det.appendChild(el("h3", "subtitulo", "En la hoja pero no en el archivo del banco"));
     for (const f of c.sin_banco) {
@@ -481,7 +483,7 @@ function tablaCuenta(c, alCambiar) {
     // Desde la fecha hasta HABER, va también cuándo se liberan los observados.
     if (columnas.length === 4 && columnasBase(c, lista)[0] === "CHEQUE") columnas = ["CHEQUE", ...columnas];
     e.clipboardData.setData("text/plain", filasParaPegar(c, lista, columnas));
-    const desdeInicio = lista[0] === pegables[0] && !c.posterior && c.modo !== "nuevo";
+    const desdeInicio = lista[0] === pegables[0] && (c.bloque || !c.posterior) && c.modo !== "nuevo";
     const avisos = [`Copiado: ${lista.length} ${lista.length === 1 ? "fila" : "filas"}`
       + (desdeInicio ? `, pega en ${letraColumna(columnaInicial(c, columnas))}${c.bloque ? c.bloque.inicio : c.ultima_fila + 1}` : "")];
     if (lista.length < marcadas.length) avisos.push(c.modo === "nuevo" ? "lo que ya está en la hoja no se copió" : "las quitadas no se copiaron");
@@ -580,7 +582,14 @@ function tablaCuenta(c, alCambiar) {
     if (m.dudoso) {
       tdGlosa.appendChild(el("div", "nota", !m.fila
         ? "El saldo solo cuadra sin este movimiento: puede que ya esté sumado en otra fila. Revísalo."
-        : `¿Ya está? Se parece a la fila ${m.fila}, del ${m.fecha_hoja}: ${m.concepto_hoja}`));
+        : m.estado === "ya"
+          ? `Parece la misma operación que la fila ${m.fila}, del ${m.fecha_hoja}: ${m.concepto_hoja}. Si es otra, pulsa Incluir.`
+          : `Se parece a la fila ${m.fila}, del ${m.fecha_hoja}: ${m.concepto_hoja}. La puse como nueva; si es la misma, pulsa Quitar.`));
+    }
+    const iguales = movs.filter((x) => x.fecha === m.fecha && x.debe === m.debe && x.haber === m.haber
+      && mayus(x.glosa) === mayus(m.glosa)).length;
+    if (iguales > 1) {
+      tdGlosa.appendChild(el("div", "detalle", `Hay ${iguales} iguales este día: son operaciones distintas${m.operacion ? ` (esta es la ${m.operacion})` : ""}.`));
     }
     const accion = el("td", "accion");
     if (m.enHoja) {
@@ -653,7 +662,7 @@ function pasosCuenta(c) {
         : "Puede que la hoja descargada no sea la última, o que haya un movimiento de más, de menos o con otro monto.")
       + " Revísalo antes de pegar."));
   }
-  if (!lista.length) {
+  if (!lista.length && !(c.bloque && c.modo === "dia")) {
     if (porCambiar(c).length) {
       const [ol, paso] = listaDePasos();
       pasosObservados(c, paso, 0);
@@ -662,7 +671,7 @@ function pasosCuenta(c) {
     }
     return caja;
   }
-  if (c.posterior) { caja.append(...pasosEnMedio(c)); return caja; }
+  if (c.posterior && !c.bloque) { caja.append(...pasosEnMedio(c)); return caja; }
   if (c.modo === "nuevo") { caja.append(...pasosInsertar(c)); return caja; }
   if (c.bloque) { caja.append(...pasosDia(c)); return caja; }
   // Se deja al menos una fila vacía encima de la línea roja.
@@ -715,6 +724,7 @@ function pasosDia(c) {
   const lista = paraPegar(c);
   const { inicio, ultima, filas } = c.bloque;
   const [ol, paso] = listaDePasos();
+  if (!elegidos(c).length) paso("Este día ya está completo en la hoja. Si quieres dejarlo ordenado, sigue estos pasos.");
   const insertar = Math.max(0, lista.length + 1 - (c.linea - inicio + 1));
   if (insertar) {
     paso(c.linea > ultima
