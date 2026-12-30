@@ -28,6 +28,7 @@ sube a ningún servidor.
 | Tipo | Descripción | Líneas |
 |---|---|---|
 | BCR | `011226 LA BCR DEL BBVA AL BCP $80K` | [comisión 95391007 débito] · banco origen crédito 003 · banco destino débito 001 |
+| BCR que entra otro día | `231226 LA BCR DEL BCP AL BCP $1M` | por fecha: banco destino débito 001 y puente 42120009 crédito · puente débito, [comisión] y banco origen crédito 003 |
 | Cargo overnight | `011226 LA CARGO OVERNIGHT 4.1% S/350K` | 10510003 débito · banco crédito 003 |
 | Abono overnight | `021226 LA ABONO OVERNIGHT 4.1% S/350K` | 77210001 crédito (interés) · 10510003 crédito (capital) · banco débito 001 |
 | Cambio de moneda | `121226 LA CAMBIO MONEDA TC 3.40 $35K` | dif. de cambio (monto según AX) · banco soles · banco dólares |
@@ -49,6 +50,9 @@ reconocer**. Se pueden arrastrar (o usar el botón **Clasificar**):
   propone con qué fila va y muestra el asiento antes de guardar;
 - encima de otra fila, para unirlas;
 - encima de un asiento al que le falta una cuenta.
+
+Un BCR puede unir filas de días distintos, incluso de la misma cuenta (sale como
+mutuo y vuelve al día siguiente): se arma con la cuenta puente.
 
 En un overnight, la fila que sale del banco es el cargo y la que entra, el
 abono. **Corregir tipo o pareja** sirve cuando la app se equivocó, y

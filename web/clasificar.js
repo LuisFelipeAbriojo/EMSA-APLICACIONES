@@ -4,7 +4,7 @@
 // asiento con las mismas reglas de siempre.
 
 const TIPOS_MANUAL = {
-  BCR: { nombre: "BCR", ayuda: "Entre dos cuentas propias, misma moneda" },
+  BCR: { nombre: "BCR", ayuda: "Entre dos cuentas propias, misma moneda. Si entra otro día, usa la cuenta puente" },
   CAMBIO: { nombre: "Cambio de dólares", ayuda: "Entre una cuenta en soles y una en dólares" },
   OVERNIGHT: { nombre: "Overnight", ayuda: "Cargo si sale del banco (HABER), abono si entra (DEBE)" },
   REEMBOLSO: { nombre: "Reembolso de caja", ayuda: "De la cuenta BCP a la cuenta caja" },
@@ -23,9 +23,26 @@ function guardarManuales(lista) {
   else localStorage.removeItem(clave);
 }
 
+// Una operación puede empezar un mes y terminar en el otro: también cuentan las
+// clasificaciones de los meses vecinos (si chocan, ganan las de este mes).
+const mesVecino = (anio, mes, salto) => {
+  const d = new Date(anio, mes - 1 + salto, 1);
+  return [d.getFullYear(), d.getMonth() + 1];
+};
+const manualesVecinos = (empresa, anio, mes) => [-1, 1].flatMap((salto) =>
+  leerManuales(empresa, ...mesVecino(anio, mes, salto)));
+
 function calcular(manuales) {
-  return JSON.parse(pyodide.pyimport("aplicador.web").recalcular(
-    JSON.stringify(config), actual.empresa, actual.anio, actual.mes, JSON.stringify(manuales)));
+  const r = JSON.parse(pyodide.pyimport("aplicador.web").recalcular(
+    JSON.stringify(config), actual.empresa, actual.anio, actual.mes,
+    JSON.stringify([...manuales, ...manualesVecinos(actual.empresa, actual.anio, actual.mes)])));
+  return soloPropias(r, manuales);
+}
+// De los otros meses no se avisa si una fila no está en este Excel.
+function soloPropias(resultado, manuales) {
+  const ids = new Set(manuales.map((m) => m.id));
+  resultado.manuales_invalidos = resultado.manuales_invalidos.filter((m) => ids.has(m.id));
+  return resultado;
 }
 
 const manualesActuales = () => leerManuales(actual.empresa, actual.anio, actual.mes);
@@ -40,6 +57,21 @@ function aplicarManuales(lista) {
 
 function quitarManual(id) {
   const antes = manualesActuales();
+  if (!antes.some((m) => m.id === id)) { // se guardó en un mes vecino
+    for (const salto of [-1, 1]) {
+      const [anio, mes] = mesVecino(actual.anio, actual.mes, salto);
+      const lista = leerManuales(actual.empresa, anio, mes);
+      if (!lista.some((m) => m.id === id)) continue;
+      const clave = claveManuales(actual.empresa, anio, mes);
+      localStorage.setItem(clave, JSON.stringify(lista.filter((m) => m.id !== id)));
+      aplicarManuales(antes);
+      avisar("Clasificación deshecha.", () => {
+        localStorage.setItem(clave, JSON.stringify(lista));
+        aplicarManuales(antes);
+      });
+      return;
+    }
+  }
   aplicarManuales(antes.filter((m) => m.id !== id));
   avisar("Clasificación deshecha.", () => aplicarManuales(antes));
 }
@@ -58,7 +90,11 @@ const soloFila = ({ hoja, fila, fecha, concepto, lado, monto }) => ({ hoja, fila
 function tipoDeDos(a, b) {
   if (mismaFila(a, b)) return { error: "Es la misma fila." };
   if (a.lado === b.lado) return { error: "Las dos filas van en el mismo sentido: una debe entrar y la otra salir." };
-  if (a.hoja === b.hoja) return { tipo: "OVERNIGHT" };
+  if (a.hoja === b.hoja) {
+    // Vuelve otro día por lo mismo, sin intereses, o la glosa lo dice: BCR.
+    const bcr = a.fecha !== b.fecha && (a.monto === b.monto || /\bBCR\b/i.test(`${a.concepto} ${b.concepto}`));
+    return { tipo: bcr ? "BCR" : "OVERNIGHT" };
+  }
   if (monedaDe(a) !== monedaDe(b)) return { tipo: "CAMBIO" };
   return { tipo: /REEMB/i.test(a.concepto + b.concepto) ? "REEMBOLSO" : "BCR" };
 }
@@ -83,7 +119,8 @@ function candidatas(o, tipo) {
       desvio = buena ? 0 : tasa;
       detalle = `interés ${formatoMonto.format(o.monto - c.monto)} · tasa ${tasa.toFixed(2)}%`;
     } else {
-      if (c.hoja === o.hoja || c.codigo) continue;
+      if (c.codigo) continue;
+      if (c.hoja === o.hoja && !(tipo === "BCR" && dias)) continue;
       if ((monedaDe(c) === monedaDe(o)) === (tipo === "CAMBIO")) continue;
       if (tipo === "CAMBIO") {
         const tc = monedaDe(o) === "USD" ? c.monto / o.monto : o.monto / c.monto;
@@ -96,7 +133,8 @@ function candidatas(o, tipo) {
         const dif = Math.round((sale.monto - entra.monto) * 100) / 100;
         desvio = Math.abs(dif) / o.monto;
         buena = dias === 0 && dif >= 0 && dif <= 100;
-        detalle = dif === 0 ? "mismo monto" : `diferencia ${formatoMonto.format(dif)}`;
+        detalle = (dif === 0 ? "mismo monto" : `diferencia ${formatoMonto.format(dif)}`)
+          + (dias && tipo === "BCR" ? " · con cuenta puente" : "");
       }
     }
     const usada = ocupadas.get(`${c.hoja}|${c.fila}`);
@@ -241,9 +279,10 @@ function abrirClasificador(fila, tipo = null, pareja = null) {
   const elegirTipo = (nuevo) => {
     elegido.tipo = nuevo;
     elegido.dato = "";
-    elegido.pareja = null;
+    // La pareja ya elegida se mantiene si también sirve para el nuevo tipo.
+    elegido.pareja = (elegido.pareja && candidatas(fila, nuevo).find((c) => mismaFila(c, elegido.pareja))) || null;
     // Si solo una fila calza en fecha y monto, se propone.
-    if (!(nuevo === "OVERNIGHT" && fila.lado === "HABER")) {
+    if (!elegido.pareja && !(nuevo === "OVERNIGHT" && fila.lado === "HABER")) {
       const buenas = candidatas(fila, nuevo).filter((c) => c.buena);
       if (buenas.length === 1) elegido.pareja = buenas[0];
     }

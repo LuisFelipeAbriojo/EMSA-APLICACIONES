@@ -27,6 +27,8 @@ RE_CAMBIO = re.compile(
 RE_TC = re.compile(r"\bT[/.]?C\.?\s*:?\s*(\d[\d.]*\d)")
 RE_REEMBOLSO = re.compile(r"\bREEMBOL\w*\s+(DE\s+)?CAJA")
 
+RE_MENCIONA_BCR = re.compile(r"\bBCR\b")
+DIAS_MAX_BCR = 7  # para sugerir la pareja de un BCR que entra otro día
 TOLERANCIA_COMISION = 100.0  # diferencia máxima salida - entrada en un BCR
 TOLERANCIA_TC = 0.01  # 1 % entre el TC del concepto y el implícito
 
@@ -204,7 +206,9 @@ class _Contexto:
             if cargo.fecha > abono.fecha or cargo.haber > abono.debe:
                 return "El cargo tiene que ser anterior al abono y no mayor que él."
             return None
-        if a.hoja == b.hoja:
+        # En la misma cuenta solo tiene sentido si vuelve otro día: sale el 23
+        # como mutuo y regresa el 24 (se arma con la cuenta puente).
+        if a.hoja == b.hoja and (tipo != "BCR" or a.fecha == b.fecha):
             return "Las dos filas son de la misma cuenta."
         if (self.moneda(a) == self.moneda(b)) == (tipo == "CAMBIO"):
             return ("Un cambio de moneda va entre soles y dólares." if tipo == "CAMBIO"
@@ -412,7 +416,7 @@ def _avisos_manual(ctx: _Contexto, *movs) -> list[str]:
     if a is None or b is None or _id(a) not in ctx.par:
         return []
     avisos = []
-    if a.fecha != b.fecha:
+    if a.fecha != b.fecha and ctx.tipo(a) != "BCR":  # el BCR usa la cuenta puente
         avisos.append(f"Las filas tienen fechas distintas ({fmt.fecha_linea(a.fecha)} "
                       f"y {fmt.fecha_linea(b.fecha)}).")
     for m in movs:
@@ -473,6 +477,26 @@ def _traspaso(ctx: _Contexto, m: Movimiento, tipo: str):
     return (par, m) if m.es_entrada else (m, par)
 
 
+def _posible_otro_dia(ctx: _Contexto, m: Movimiento) -> str:
+    """Para un BCR sin pareja: la fila de otro día que podría ser la suya."""
+    opciones = []
+    for c in ctx.todos:
+        if (not ctx.libre(c) or c.es_entrada == m.es_entrada or c.fecha == m.fecha
+                or ctx.moneda(c) != ctx.moneda(m)
+                or not (ctx.tipo(c) == "BCR" or RE_MENCIONA_BCR.search(c.concepto.upper()))):
+            continue
+        salida, entrada = (c, m) if m.es_entrada else (m, c)
+        dias = (entrada.fecha - salida.fecha).days
+        diferencia = round(salida.haber - entrada.debe, 2)
+        if 0 < dias <= DIAS_MAX_BCR and 0 <= diferencia <= TOLERANCIA_COMISION:
+            opciones.append((dias, diferencia, c.fila, c))
+    if not opciones:
+        return ""
+    c = min(opciones, key=lambda x: x[:3])[3]
+    return (f" Podría ser la de {c.hoja} fila {c.fila}, del {fmt.fecha_linea(c.fecha)} "
+            f"({c.concepto}): si es esa, únelas con \"Corregir tipo o pareja\".")
+
+
 AVISO_SIN_PAR = ("No encontré la otra cuenta (mismo día, misma moneda, mismo "
                  "monto). Completa la línea que falta.")
 
@@ -482,15 +506,35 @@ def _bcr(ctx: _Contexto, m: Movimiento) -> Asiento:
     mencionado = ctx.banco_mencionado(m)
     salida, entrada = _traspaso(ctx, m, "BCR")
     if salida is None or entrada is None:
-        avisos.append(AVISO_SIN_PAR)
+        avisos.append(AVISO_SIN_PAR + _posible_otro_dia(ctx, m))
     avisos += _avisos_manual(ctx, salida, entrada)
     moneda = ctx.moneda(m)
 
     banco_sal = ctx.banco(salida) if salida else (mencionado or "?")
     banco_ent = ctx.banco(entrada) if entrada else (mencionado or "?")
     monto = entrada.debe if entrada else salida.haber
+    otro_dia = bool(salida and entrada and salida.fecha != entrada.fecha)
+    primero = min((salida, entrada), key=lambda x: x.fecha) if otro_dia else m
     desc = ctx.descripcion(
-        m, f"BCR DEL {banco_sal} AL {banco_ent} {fmt.monto_corto(monto, moneda)}")
+        primero, f"BCR DEL {banco_sal} AL {banco_ent} {fmt.monto_corto(monto, moneda)}")
+
+    if otro_dia:
+        # Cada fecha tiene que cuadrar sola: la cuenta puente guarda el monto
+        # desde que sale de un banco hasta que entra en el otro.
+        comision = round(salida.haber - entrada.debe, 2)
+        lineas = [
+            ctx.linea_banco(entrada, desc, entrada.debe, entrada=True),
+            ctx.linea_contable(entrada, desc, "puente", "LIQUIDACIONES VARIAS",
+                               credito=entrada.debe),
+            ctx.linea_contable(salida, desc, "puente", "LIQUIDACIONES VARIAS",
+                               debito=entrada.debe),
+            *([ctx.linea_contable(salida, desc, "comision", "GASTOS BANCARIOS",
+                                  debito=comision, nota=ctx.emp.get("nota_comision", ""))]
+              if comision > 0 else []),
+            ctx.linea_banco(salida, desc, salida.haber, entrada=False),
+        ]
+        ctx.usar(salida, entrada)
+        return Asiento("BCR", desc, lineas, _origen(salida, entrada), avisos)
 
     lineas = []
     if salida and entrada:
@@ -725,8 +769,9 @@ def procesar(por_hoja: dict[str, list[Movimiento]], cfg: dict, empresa: str,
         "no_reconocidas": no_reconocidas,
         "manuales_invalidos": ctx.manuales_invalidos,
         # Todas las filas leídas (también las previas, por los cargos de
-        # overnight) para poder elegir a mano con cuál va cada una.
+        # overnight, y unos días más, por los BCR que entran el otro mes) para poder elegir a mano con cuál va cada una.
         "movimientos": [{**_origen(m)[0], "codigo": m.codigo, "azul": m.azul}
-                        for m in ctx.todos if m.fecha <= fin],
+                        for m in ctx.todos
+                        if m.fecha <= fin + timedelta(days=DIAS_MAX_BCR)],
         "registro_overnight": registro_overnights(ctx, inicio, fin),
     }

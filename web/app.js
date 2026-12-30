@@ -106,8 +106,10 @@ irA(VISTAS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "asientos
 async function procesarExcel(archivo, empresa, anio, mes) {
   pyodide.FS.writeFile(RUTA_TMP, new Uint8Array(await archivo.arrayBuffer()));
   const procesar = pyodide.pyimport("aplicador.web").procesar_archivo;
-  const manuales = JSON.stringify(leerManuales(empresa, anio, mes));
+  const propias = leerManuales(empresa, anio, mes);
+  const manuales = JSON.stringify([...propias, ...manualesVecinos(empresa, anio, mes)]);
   const resultado = JSON.parse(procesar(RUTA_TMP, JSON.stringify(config), empresa, anio, mes, manuales));
+  soloPropias(resultado, propias);
   guardarRegistro(resultado, archivo.name);
   return resultado;
 }

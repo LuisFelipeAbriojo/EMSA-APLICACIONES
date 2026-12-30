@@ -15,7 +15,7 @@ CFG = {
     "iniciales": "LA",
     "color_azul": "FFA4C2F4",
     "cuentas_contables": {
-        "overnight": "10510003", "intereses": "77210001", "comision": "95391007",
+        "overnight": "10510003", "intereses": "77210001", "comision": "95391007", "puente": "42120009",
         "ganancia_cambio": "77610001", "perdida_cambio": "67610001",
     },
     "registro_overnight": {"bancos": {"SBK": "SCOTIABANK"}},
@@ -350,6 +350,35 @@ class ClasificacionManual(unittest.TestCase):
         self.assertEqual([(l["debito"], l["credito"]) for l in x["lineas"]],
                          [(7.5, None), (None, 5007.5), (5000, None)])
 
+    def test_bcr_que_entra_otro_dia_usa_la_cuenta_puente(self):
+        # Misma cuenta: sale el 23 como mutuo y vuelve el 24.
+        s = mov("BCP$", 1, 23, "MUTUO A SBSA/BCR", haber=1_000_000)
+        e = mov("BCP$", 2, 24, "CANCELACION MUTUO SBSA (BCR DESDE BBVA)", debe=1_000_000)
+        r = correr([s, e], [manual("BCR", e, s)])
+        a, = r["asientos"]
+        self.assertEqual((a["descripcion"], a["avisos"]), ("231226 LA BCR DEL BCP AL BCP $1M", []))
+        self.assertEqual([(l["fecha"], l["cuenta"], l["debito"], l["credito"], l["tipo_tr"]) for l in a["lineas"]], [
+            ("24/12/2026", "BCPUSDONE", 1_000_000, None, "001"),
+            ("24/12/2026", "42120009", None, 1_000_000, ""),
+            ("23/12/2026", "42120009", 1_000_000, None, ""),
+            ("23/12/2026", "BCPUSDONE", None, 1_000_000, "003")])
+        # El mismo día en la misma cuenta no es un BCR.
+        e.fecha = s.fecha
+        self.assertEqual(len(correr([s, e], [manual("BCR", e, s)])["manuales_invalidos"]), 1)
+
+    def test_bcr_otro_dia_entre_bancos_cuadra_por_fecha_y_se_sugiere(self):
+        s = mov("BBVA$", 1, 23, "BCR AL BCP", haber=5007.5)
+        e = mov("BCP$", 2, 26, "BCR DEL BBVA", debe=5000)
+        sin_unir = correr([s, e])["asientos"]
+        self.assertEqual(len(sin_unir), 2)
+        self.assertIn("BCP$ fila 2, del 26/12/2026", sin_unir[0]["avisos"][0])
+        a, = correr([s, e], [manual("BCR", s, e)])["asientos"]
+        por_fecha = {}
+        for l in a["lineas"]:
+            por_fecha[l["fecha"]] = round(por_fecha.get(l["fecha"], 0) + (l["debito"] or 0) - (l["credito"] or 0), 2)
+        self.assertEqual(por_fecha, {"26/12/2026": 0, "23/12/2026": 0})
+        self.assertEqual(len(a["lineas"]), 5)
+
     def test_la_fila_unida_a_mano_no_la_toma_otro_asiento(self):
         raro = mov("BCP$", 9, 3, "???", debe=5000)
         s1 = mov("BBVA$", 2, 3, "BCR AL BCP", haber=5000)
@@ -406,7 +435,7 @@ class ClasificacionManual(unittest.TestCase):
         a = mov("BCP$", 1, 3, "??", debe=5000)
         b = mov("BBVA$", 2, 4, "??", haber=4000, codigo="OSAC-5")
         x, = correr([a, b], [manual("BCR", a, b)])["asientos"]
-        self.assertEqual(len(x["avisos"]), 3)
+        self.assertEqual(len(x["avisos"]), 2)  # la fecha distinta ya no: lleva cuenta puente
 
 
 class ExcelRegistro(unittest.TestCase):
